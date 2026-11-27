@@ -1,0 +1,41 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Fundo escuro obsidian -->
+    <path
+        android:fillColor="#070C18"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Borda sutil -->
+    <path
+        android:fillColor="#0D162B"
+        android:pathData="M8,8h304v164h-304z" />
+
+    <!-- Emblema circular ciano/violeta -->
+    <path
+        android:fillColor="#8B5CF6"
+        android:pathData="M78,90m-42,0a42,42 0,1 1,84 0a42,42 0,1 1,-84 0" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M78,90m-34,0a34,34 0,1 1,68 0a34,34 0,1 1,-68 0" />
+    <path
+        android:fillColor="#070C18"
+        android:pathData="M68,70 L102,90 L68,110 Z" />
+
+    <!-- Barras estilizadas representando Músicas + Vídeos TV -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M142,64h14v52h-14z M142,64h34c10,0 16,6 16,16s-6,16 -16,16h-34v-11h31c4,0 6,-2 6,-5s-2,-5 -6,-5h-31z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M204,64h14v21h22v-21h14v52h-14v-20h-22v20h-14z" />
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M266,76h28v10h-10v30h-10v-30h-8z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M142,128h152v5h-152z" />
+</vector>

@@ -1,0 +1,3 @@
+-keep class com.musicplayer.phptv.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
