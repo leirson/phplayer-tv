@@ -62,6 +62,8 @@ data class VideoPlaybackState(
     val chapters: List<VideoChapter> = emptyList(),
     val chaptersLoading: Boolean = false,
     val activeChapterIndex: Int = -1,
+    val chapterBannerIndex: Int = -1,
+    val chapterBannerTrigger: Long = 0L,
     val showSubtitleFile: String = "",
     val showCues: List<SubtitleCue> = emptyList(),
     val chapterCues: List<SubtitleCue> = emptyList(),
@@ -211,11 +213,17 @@ class TvMediaManager(
                         ""
                     }
                     if (absPos != vst.positionSec || activeCh != vst.activeChapterIndex || activeSub != vst.activeSubtitleText) {
+                        val chapterChanged = activeCh != vst.activeChapterIndex && activeCh >= 0
+                        val nowMs = System.currentTimeMillis()
+                        val shouldTriggerBanner = chapterChanged &&
+                            !(vst.chapterBannerIndex == activeCh && (nowMs - vst.chapterBannerTrigger) < 3500L)
                         _videoState.update {
                             it.copy(
                                 positionSec = absPos,
                                 activeChapterIndex = activeCh,
-                                activeSubtitleText = activeSub
+                                activeSubtitleText = activeSub,
+                                chapterBannerIndex = if (shouldTriggerBanner) activeCh else it.chapterBannerIndex,
+                                chapterBannerTrigger = if (shouldTriggerBanner) nowMs else it.chapterBannerTrigger
                             )
                         }
                     }
@@ -440,7 +448,14 @@ class TvMediaManager(
         val st = _videoState.value
         val ch = st.chapters.getOrNull(index) ?: return
         seekVideoTo(ch.timeSeconds)
-        showVideoToast("${(index + 1).toString().padStart(2, '0')} • ${ch.title}")
+        val nowMs = System.currentTimeMillis()
+        _videoState.update {
+            it.copy(
+                activeChapterIndex = index,
+                chapterBannerIndex = index,
+                chapterBannerTrigger = nowMs
+            )
+        }
     }
 
     fun jumpAdjacentChapter(delta: Int) {

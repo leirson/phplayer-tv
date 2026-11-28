@@ -1700,7 +1700,7 @@ private fun SettingsTab(
                 Text("• Seta Esquerda / Direita (com controles ocultos): Retroceder / Avançar 15 segundos", color = TvColors.TextSecondary, fontSize = 13.sp)
                 Text("• Botão Capítulos / CH+ / CH-: Abrir lista de capítulos e saltar entre músicas do show", color = TvColors.TextSecondary, fontSize = 13.sp)
                 Text("• Botão CC: Ativar ou desativar legendas sincronizadas (show inteiro e por capítulo)", color = TvColors.TextSecondary, fontSize = 13.sp)
-                Text("• Versão do Aplicativo Android TV: v1.8.2", color = TvColors.TextMuted, fontSize = 12.sp)
+                Text("• Versão do Aplicativo Android TV: v1.8.4", color = TvColors.TextMuted, fontSize = 12.sp)
             }
         }
     }
