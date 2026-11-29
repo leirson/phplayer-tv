@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -35,12 +34,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 
 @Composable
 fun TvFocusableCard(
@@ -59,7 +60,6 @@ fun TvFocusableCard(
         modifier = modifier
             .scale(scale)
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(cornerRadius),
         color = if (focused) TvColors.SurfaceElevated else containerColor,
@@ -102,7 +102,6 @@ fun TvActionButton(
         modifier = modifier
             .scale(scale)
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         color = bg,
@@ -167,8 +166,19 @@ fun TvCoverImage(
             modifier = Modifier.size(34.dp)
         )
         if (url.isNotBlank()) {
+            val ctx = LocalContext.current
+            val imageReq = remember(url) {
+                ImageRequest.Builder(ctx)
+                    .data(url)
+                    .addHeader(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+                    )
+                    .crossfade(true)
+                    .build()
+            }
             AsyncImage(
-                model = url,
+                model = imageReq,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

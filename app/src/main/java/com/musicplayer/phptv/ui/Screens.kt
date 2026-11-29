@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +29,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
@@ -66,15 +67,19 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +94,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -210,9 +219,16 @@ private fun TvLoginSetupScreen(
     uiState: TvAppUiState,
     viewModel: MainViewModel
 ) {
-    var serverUrl by remember(uiState.serverUrl) { mutableStateOf(uiState.serverUrl) }
+    var serverUrl by remember { mutableStateOf(uiState.serverUrl) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.serverUrl) {
+        if (uiState.serverUrl.isNotBlank() && uiState.serverUrl != serverUrl) {
+            serverUrl = uiState.serverUrl
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -290,6 +306,12 @@ private fun TvLoginSetupScreen(
                         onValueChange = { serverUrl = it },
                         singleLine = true,
                         label = { Text("URL do Servidor (ex: http://192.168.1.10/phplayer)") },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrect = false,
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Next
+                        ),
                         colors = tvTextFieldColors(),
                         modifier = Modifier.weight(1f)
                     )
@@ -341,6 +363,12 @@ private fun TvLoginSetupScreen(
                         onValueChange = { username = it },
                         singleLine = true,
                         label = { Text("Usuário") },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrect = false,
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Next
+                        ),
                         colors = tvTextFieldColors(),
                         modifier = Modifier.weight(1f)
                     )
@@ -349,7 +377,25 @@ private fun TvLoginSetupScreen(
                         onValueChange = { password = it },
                         singleLine = true,
                         label = { Text("Senha") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (passwordVisible) "Ocultar senha" else "Mostrar senha",
+                                    tint = TvColors.TextSecondary
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrect = false,
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { viewModel.login(serverUrl, username, password) }
+                        ),
                         colors = tvTextFieldColors(),
                         modifier = Modifier.weight(1f)
                     )
@@ -444,6 +490,7 @@ private fun TvNavigationRail(
                     TvNavTab.SHOWS -> uiState.shows.size.takeIf { it > 0 }?.toString()
                     TvNavTab.CLIPS -> uiState.clips.size.takeIf { it > 0 }?.toString()
                     TvNavTab.RADIOS -> uiState.radios.size.takeIf { it > 0 }?.toString()
+                    TvNavTab.PODCASTS -> uiState.podcasts.size.takeIf { it > 0 }?.toString()
                     else -> null
                 }
                 TvNavRailItem(
@@ -469,7 +516,6 @@ private fun TvNavRailItem(
         TvNavTab.HOME -> Icons.Default.Home
         TvNavTab.ARTISTS -> Icons.Default.Person
         TvNavTab.ALBUMS -> Icons.Default.Album
-        TvNavTab.TRACKS -> Icons.Default.MusicNote
         TvNavTab.FAVORITES -> Icons.Default.Favorite
         TvNavTab.PLAYLISTS -> Icons.Default.PlaylistPlay
         TvNavTab.SHOWS -> Icons.Default.Movie
@@ -484,6 +530,7 @@ private fun TvNavRailItem(
         TvNavTab.CLIPS -> TvColors.Rose
         TvNavTab.FAVORITES -> TvColors.Rose
         TvNavTab.RADIOS -> TvColors.Emerald
+        TvNavTab.PODCASTS -> TvColors.Amber
         else -> TvColors.Cyan
     }
 
@@ -502,7 +549,6 @@ private fun TvNavRailItem(
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         color = bg,
@@ -581,14 +627,6 @@ private fun TvContentRouter(
         TvNavTab.HOME -> HomeTab(uiState = uiState, audioState = audioState, viewModel = viewModel)
         TvNavTab.ARTISTS -> ArtistsTab(uiState = uiState, viewModel = viewModel)
         TvNavTab.ALBUMS -> AlbumsTab(uiState = uiState, viewModel = viewModel)
-        TvNavTab.TRACKS -> TracksTab(
-            title = "Todas as Músicas",
-            subtitle = "${uiState.tracks.size} faixas sincronizadas do servidor",
-            tracks = uiState.tracks,
-            uiState = uiState,
-            audioState = audioState,
-            viewModel = viewModel
-        )
         TvNavTab.FAVORITES -> TracksTab(
             title = "Músicas Favoritas",
             subtitle = "${uiState.favoriteTracks.size} faixas favoritadas na sua conta",
@@ -1700,7 +1738,7 @@ private fun SettingsTab(
                 Text("• Seta Esquerda / Direita (com controles ocultos): Retroceder / Avançar 15 segundos", color = TvColors.TextSecondary, fontSize = 13.sp)
                 Text("• Botão Capítulos / CH+ / CH-: Abrir lista de capítulos e saltar entre músicas do show", color = TvColors.TextSecondary, fontSize = 13.sp)
                 Text("• Botão CC: Ativar ou desativar legendas sincronizadas (show inteiro e por capítulo)", color = TvColors.TextSecondary, fontSize = 13.sp)
-                Text("• Versão do Aplicativo Android TV: v1.8.4", color = TvColors.TextMuted, fontSize = 12.sp)
+                Text("• Versão do Aplicativo Android TV: v1.8.8", color = TvColors.TextMuted, fontSize = 12.sp)
             }
         }
     }
@@ -1762,8 +1800,8 @@ private fun TvMiniPlayerBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = subtitle,
-                        color = TvColors.TextSecondary,
+                        text = audioState.error ?: if (audioState.isBuffering) "Carregando áudio..." else subtitle,
+                        color = if (audioState.error != null) Color(0xFFFDA4AF) else TvColors.TextSecondary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1871,10 +1909,10 @@ private fun TvNowPlayingOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (radio != null) "Transmissão online" else "${track?.artist.orEmpty()} • ${track?.album.orEmpty()}",
-                        color = TvColors.TextSecondary,
+                        text = audioState.error ?: if (audioState.isBuffering) "Carregando transmissão..." else if (radio != null) "Transmissão online" else "${track?.artist.orEmpty()} • ${track?.album.orEmpty()}",
+                        color = if (audioState.error != null) Color(0xFFFDA4AF) else TvColors.TextSecondary,
                         fontSize = 14.sp,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
 

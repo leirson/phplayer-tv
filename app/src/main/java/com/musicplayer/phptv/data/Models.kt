@@ -30,7 +30,8 @@ data class Track(
     val playCount: Int,
     val albumYear: String,
     val trackNumber: Int,
-    val createdAt: String
+    val createdAt: String,
+    val remoteUrl: String = ""
 ) {
     val isPodcast: Boolean
         get() = genre.contains("podcast", ignoreCase = true) ||

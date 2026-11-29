@@ -27,7 +27,6 @@ enum class TvNavTab(val title: String) {
     HOME("Início"),
     ARTISTS("Artistas"),
     ALBUMS("Álbuns"),
-    TRACKS("Músicas"),
     FAVORITES("Favoritas"),
     PLAYLISTS("Playlists"),
     SHOWS("Shows"),
@@ -118,8 +117,13 @@ class MainViewModel(
         _uiState.update { it.copy(serverUrl = norm, isConnecting = true, authError = null) }
         viewModelScope.launch {
             val res = api.ping()
+            val canonicalUrl = api.serverUrl
+            if (res.online && canonicalUrl.isNotBlank()) {
+                prefs.edit().putString("server_url", canonicalUrl).apply()
+            }
             _uiState.update {
                 it.copy(
+                    serverUrl = if (res.online) canonicalUrl else norm,
                     isConnecting = false,
                     pingResult = res,
                     authError = if (res.online) null else (res.error ?: "Servidor inacessível")
@@ -129,20 +133,27 @@ class MainViewModel(
     }
 
     fun login(rawUrl: String, username: String, password: String) {
+        val cleanUser = username.trim()
+        if (cleanUser.isEmpty() || password.trim().isEmpty()) {
+            _uiState.update { it.copy(authError = "Preencha usuário e senha para entrar.") }
+            return
+        }
         api.updateServerUrl(rawUrl)
         val norm = api.serverUrl
         prefs.edit().putString("server_url", norm).apply()
         _uiState.update { it.copy(serverUrl = norm, isConnecting = true, authError = null) }
         viewModelScope.launch {
-            val res = api.login(username, password)
+            val res = api.login(cleanUser, password)
             res.onSuccess { session ->
+                val canonicalUrl = api.serverUrl
                 prefs.edit()
-                    .putString("server_url", norm)
+                    .putString("server_url", canonicalUrl)
                     .putString("username", session.username)
                     .putString("role", session.role)
                     .apply()
                 _uiState.update {
                     it.copy(
+                        serverUrl = canonicalUrl,
                         isConnecting = false,
                         user = session,
                         isConnected = true,
@@ -153,6 +164,7 @@ class MainViewModel(
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
+                        serverUrl = api.serverUrl,
                         isConnecting = false,
                         authError = err.message ?: "Falha no login"
                     )

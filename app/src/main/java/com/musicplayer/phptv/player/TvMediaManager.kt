@@ -6,7 +6,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.musicplayer.phptv.data.PhPlayerApi
 import com.musicplayer.phptv.data.RadioStation
 import com.musicplayer.phptv.data.RepeatModeTv
@@ -90,12 +92,20 @@ class TvMediaManager(
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .build()
 
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(20_000)
+        .setReadTimeoutMs(30_000)
+        .setUserAgent("Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+
     val audioPlayer: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
         .setAudioAttributes(audioAttrs, true)
         .setHandleAudioBecomingNoisy(true)
         .build()
 
     val videoPlayer: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -112,6 +122,7 @@ class TvMediaManager(
     val videoState: StateFlow<VideoPlaybackState> = _videoState.asStateFlow()
 
     private var radioProxyRetried = false
+    private var trackDirectRetried = false
     private var videoFallbackTried = false
     private var toastJob: Job? = null
     private var videoSessionId = 0
@@ -137,13 +148,30 @@ class TvMediaManager(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val radio = _audioState.value.activeRadio
+                val st = _audioState.value
+                val radio = st.activeRadio
+                val track = st.currentTrack
                 if (radio != null && !radioProxyRetried) {
                     radioProxyRetried = true
                     val proxyUrl = api.buildRadioStreamUrl(radio, useProxy = true)
                     audioPlayer.setMediaItem(MediaItem.fromUri(proxyUrl))
                     audioPlayer.prepare()
                     audioPlayer.playWhenReady = true
+                } else if (track != null && !trackDirectRetried) {
+                    val directFallback = track.remoteUrl.ifBlank {
+                        if (track.fileName.startsWith("http://", ignoreCase = true) ||
+                            track.fileName.startsWith("https://", ignoreCase = true)
+                        ) track.fileName else ""
+                    }
+                    if (directFallback.isNotBlank()) {
+                        trackDirectRetried = true
+                        _audioState.update { it.copy(error = null) }
+                        audioPlayer.setMediaItem(MediaItem.fromUri(directFallback))
+                        audioPlayer.prepare()
+                        audioPlayer.playWhenReady = true
+                        return
+                    }
+                    _audioState.update { it.copy(error = "Falha na reprodução: ${error.errorCodeName}") }
                 } else {
                     _audioState.update { it.copy(error = "Falha na reprodução: ${error.errorCodeName}") }
                 }
@@ -240,6 +268,7 @@ class TvMediaManager(
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
         stopVideoInternal()
         radioProxyRetried = false
+        trackDirectRetried = false
         val track = tracks[idx]
         _audioState.update {
             it.copy(
