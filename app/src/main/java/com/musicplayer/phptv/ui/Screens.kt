@@ -33,11 +33,15 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Favorite
@@ -109,6 +113,7 @@ import com.musicplayer.phptv.data.Playlist
 import com.musicplayer.phptv.data.PodcastShow
 import com.musicplayer.phptv.data.RadioStation
 import com.musicplayer.phptv.data.RepeatModeTv
+import com.musicplayer.phptv.data.SavedProfile
 import com.musicplayer.phptv.data.Track
 import com.musicplayer.phptv.data.VideoItem
 import com.musicplayer.phptv.data.formatFileSizeBytes
@@ -132,7 +137,11 @@ fun TvMainShell(viewModel: MainViewModel) {
     }
 
     if (!uiState.isConnected) {
-        TvLoginSetupScreen(uiState = uiState, viewModel = viewModel)
+        if (uiState.showProfilePicker && uiState.savedProfiles.isNotEmpty()) {
+            TvProfileSelectorScreen(uiState = uiState, viewModel = viewModel)
+        } else {
+            TvLoginSetupScreen(uiState = uiState, viewModel = viewModel)
+        }
         return
     }
 
@@ -157,7 +166,8 @@ fun TvMainShell(viewModel: MainViewModel) {
         Row(modifier = Modifier.fillMaxSize()) {
             TvNavigationRail(
                 uiState = uiState,
-                onSelectTab = { viewModel.selectTab(it) }
+                onSelectTab = { viewModel.selectTab(it) },
+                onSwitchProfile = { viewModel.switchProfile() }
             )
 
             Column(
@@ -165,6 +175,80 @@ fun TvMainShell(viewModel: MainViewModel) {
                     .weight(1f)
                     .fillMaxHeight()
             ) {
+                val updateInfo = uiState.updateInfo
+                if (updateInfo != null && updateInfo.hasUpdate && !uiState.updateBannerDismissed) {
+                    Surface(
+                        color = TvColors.Emerald.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, TvColors.Emerald.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                    tint = TvColors.Emerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Nova atualização disponível: v${updateInfo.latestVersion} (atual: v${updateInfo.currentVersion})",
+                                        color = TvColors.TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val sub = uiState.updateStatusMsg
+                                        ?: updateInfo.changelog.ifBlank { "Baixe e instale diretamente pelo GitHub (phplayertv.apk)." }
+                                    Text(
+                                        text = sub,
+                                        color = TvColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TvActionButton(
+                                    label = if (uiState.isDownloadingUpdate) "Baixando ${uiState.updateProgress}%" else "Atualizar Agora",
+                                    icon = Icons.Default.Download,
+                                    accent = TvColors.Emerald,
+                                    compact = true,
+                                    onClick = { viewModel.downloadAndInstallUpdate() }
+                                )
+                                if (!uiState.isDownloadingUpdate) {
+                                    TvActionButton(
+                                        label = "Depois",
+                                        icon = Icons.Default.Close,
+                                        accent = TvColors.Cyan,
+                                        compact = true,
+                                        onClick = { viewModel.dismissUpdateBanner() }
+                                    )
+                                }
+                            }
+                            if (uiState.isDownloadingUpdate) {
+                                LinearProgressIndicator(
+                                    progress = { (uiState.updateProgress / 100f).coerceIn(0f, 1f) },
+                                    color = TvColors.Emerald,
+                                    trackColor = TvColors.CardBorder,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (uiState.statusBanner != null) {
                     Surface(
                         color = TvColors.Rose.copy(alpha = 0.2f),
@@ -214,6 +298,299 @@ fun TvMainShell(viewModel: MainViewModel) {
     }
 }
 
+private fun profileAvatarGradient(colorIndex: Int): List<Color> = when (colorIndex % 6) {
+    0 -> listOf(Color(0xFF0EA5E9), Color(0xFF0369A1))
+    1 -> listOf(Color(0xFFF43F5E), Color(0xFF9F1239))
+    2 -> listOf(Color(0xFF10B981), Color(0xFF047857))
+    3 -> listOf(Color(0xFF8B5CF6), Color(0xFF5B21B6))
+    4 -> listOf(Color(0xFFF59E0B), Color(0xFFB45309))
+    else -> listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8))
+}
+
+private fun profileInitials(name: String): String {
+    val clean = name.trim()
+    if (clean.isEmpty()) return "U"
+    val parts = clean.split(Regex("[\\s._-]+")).filter { it.isNotBlank() }
+    return if (parts.size >= 2) {
+        "${parts[0].first()}${parts[1].first()}".uppercase()
+    } else {
+        clean.take(2).uppercase()
+    }
+}
+
+@Composable
+private fun TvProfileSelectorScreen(
+    uiState: TvAppUiState,
+    viewModel: MainViewModel
+) {
+    var manageMode by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = manageMode) {
+        manageMode = false
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF132544), TvColors.Background)
+                )
+            )
+            .padding(horizontal = 42.dp, vertical = 32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(listOf(TvColors.Cyan, TvColors.Emerald))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tv,
+                        contentDescription = "PHPlayer TV",
+                        tint = Color(0xFF040914),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Text(
+                    text = "PHPlayer TV",
+                    color = TvColors.TextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            Text(
+                text = if (manageMode) "Gerenciar Perfis" else "Quem está assistindo?",
+                color = TvColors.TextPrimary,
+                fontSize = 36.sp,
+                fontWeight = FontWeight.Black,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                text = if (manageMode) {
+                    "Selecione um perfil para removê-lo desta Android TV"
+                } else {
+                    "Escolha seu perfil para entrar sem digitar a senha novamente"
+                },
+                color = TvColors.TextSecondary,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(34.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                items(
+                    items = uiState.savedProfiles,
+                    key = { "${it.username.lowercase()}::${it.serverUrl.lowercase()}" }
+                ) { profile ->
+                    TvProfileTile(
+                        title = profile.username,
+                        subtitle = if (profile.isAdmin) "Administrador" else "Perfil",
+                        initials = profileInitials(profile.username),
+                        gradient = profileAvatarGradient(profile.colorIndex),
+                        manageMode = manageMode,
+                        isAddTile = false,
+                        onClick = {
+                            if (manageMode) {
+                                viewModel.removeSavedProfile(profile)
+                            } else {
+                                viewModel.selectSavedProfile(profile)
+                            }
+                        }
+                    )
+                }
+
+                if (!manageMode) {
+                    item(key = "__add_profile__") {
+                        TvProfileTile(
+                            title = "Adicionar Perfil",
+                            subtitle = "Nova conta",
+                            initials = "+",
+                            gradient = listOf(TvColors.SurfaceElevated, TvColors.Surface),
+                            manageMode = false,
+                            isAddTile = true,
+                            onClick = { viewModel.openAddProfileLogin() }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(32.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TvActionButton(
+                    label = if (manageMode) "Concluído" else "Gerenciar Perfis",
+                    icon = if (manageMode) Icons.Default.Close else Icons.Default.Edit,
+                    accent = if (manageMode) TvColors.Emerald else TvColors.Cyan,
+                    active = manageMode,
+                    onClick = { manageMode = !manageMode }
+                )
+                TvActionButton(
+                    label = "Alterar Servidor",
+                    icon = Icons.Default.Settings,
+                    accent = TvColors.Violet,
+                    onClick = { viewModel.openAddProfileLogin() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvProfileTile(
+    title: String,
+    subtitle: String,
+    initials: String,
+    gradient: List<Color>,
+    manageMode: Boolean,
+    isAddTile: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(164.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.Transparent,
+            border = BorderStroke(
+                width = if (focused) 3.5.dp else 1.5.dp,
+                color = when {
+                    focused && manageMode -> TvColors.Rose
+                    focused -> Color.White
+                    manageMode -> TvColors.Rose.copy(alpha = 0.7f)
+                    isAddTile -> TvColors.CardBorder
+                    else -> Color.White.copy(alpha = 0.16f)
+                }
+            ),
+            shadowElevation = if (focused) 18.dp else 6.dp,
+            modifier = Modifier.size(if (focused) 154.dp else 146.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(gradient)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!isAddTile) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.45f)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.22f), Color.Transparent)
+                                )
+                            )
+                    )
+                }
+
+                if (isAddTile) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Adicionar Perfil",
+                        tint = if (focused) Color.White else TvColors.TextSecondary,
+                        modifier = Modifier.size(56.dp)
+                    )
+                } else {
+                    Text(
+                        text = initials,
+                        color = Color.White,
+                        fontSize = 48.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+
+                if (manageMode && !isAddTile) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xB8090E1A)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            color = TvColors.Rose,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.5.dp, Color.White)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Remover",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Remover",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            text = title,
+            color = if (focused) Color.White else TvColors.TextPrimary.copy(alpha = 0.85f),
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(Modifier.height(2.dp))
+
+        Text(
+            text = subtitle,
+            color = if (focused) TvColors.Cyan else TvColors.TextMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 @Composable
 private fun TvLoginSetupScreen(
     uiState: TvAppUiState,
@@ -223,6 +600,10 @@ private fun TvLoginSetupScreen(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = uiState.savedProfiles.isNotEmpty()) {
+        viewModel.switchProfile()
+    }
 
     LaunchedEffect(uiState.serverUrl) {
         if (uiState.serverUrl.isNotBlank() && uiState.serverUrl != serverUrl) {
@@ -421,6 +802,16 @@ private fun TvLoginSetupScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                if (uiState.savedProfiles.isNotEmpty()) {
+                    TvActionButton(
+                        label = "Voltar aos Perfis Salvos",
+                        icon = Icons.Default.ArrowBack,
+                        accent = TvColors.Cyan,
+                        onClick = { viewModel.switchProfile() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -429,7 +820,8 @@ private fun TvLoginSetupScreen(
 @Composable
 private fun TvNavigationRail(
     uiState: TvAppUiState,
-    onSelectTab: (TvNavTab) -> Unit
+    onSelectTab: (TvNavTab) -> Unit,
+    onSwitchProfile: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -499,6 +891,66 @@ private fun TvNavigationRail(
                     badge = badge,
                     onClick = { onSelectTab(tab) }
                 )
+            }
+        }
+
+        if (uiState.savedProfiles.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = TvColors.CardBorder)
+            Spacer(Modifier.height(8.dp))
+            val activeProfile = uiState.savedProfiles.firstOrNull {
+                it.username.equals(uiState.user?.username, ignoreCase = true)
+            }
+            val colorIdx = activeProfile?.colorIndex ?: 0
+            var profileFocused by remember { mutableStateOf(false) }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { profileFocused = it.isFocused }
+                    .clickable(onClick = onSwitchProfile),
+                shape = RoundedCornerShape(10.dp),
+                color = if (profileFocused) TvColors.SurfaceElevated else Color(0xFF0E172A),
+                border = BorderStroke(
+                    width = if (profileFocused) 2.dp else 1.dp,
+                    color = if (profileFocused) TvColors.Cyan else TvColors.CardBorder
+                )
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Brush.linearGradient(profileAvatarGradient(colorIdx))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = profileInitials(uiState.user?.username ?: "U"),
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = uiState.user?.username ?: "visitante",
+                            color = TvColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Trocar perfil",
+                            color = TvColors.Cyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }
@@ -1681,10 +2133,11 @@ private fun SettingsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        PageHeader(title = "Configurações", subtitle = "Conexão API, conta ativa e informações do aplicativo Android TV")
+        PageHeader(title = "Configurações", subtitle = "Conexão API, conta ativa e atualizações do aplicativo Android TV")
 
         Surface(
             color = TvColors.Surface,
@@ -1699,7 +2152,7 @@ private fun SettingsTab(
                 Text("SERVIDOR CONECTADO", color = TvColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 Text(uiState.serverUrl, color = TvColors.TextPrimary, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
                 Text(
-                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "1.8.0"}",
+                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "1.9.7"}",
                     color = TvColors.TextSecondary,
                     fontSize = 13.sp
                 )
@@ -1711,16 +2164,107 @@ private fun SettingsTab(
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvActionButton(
-                        label = "Recarregar Biblioteca da API",
+                        label = "Recarregar Biblioteca",
                         icon = Icons.Default.Refresh,
                         accent = TvColors.Cyan,
                         onClick = { viewModel.refreshAllData() }
                     )
+                    if (uiState.savedProfiles.isNotEmpty()) {
+                        TvActionButton(
+                            label = "Trocar Perfil",
+                            icon = Icons.Default.Person,
+                            accent = TvColors.Emerald,
+                            onClick = { viewModel.switchProfile() }
+                        )
+                    }
                     TvActionButton(
-                        label = "Trocar Servidor / Sair",
+                        label = "Adicionar Conta / Servidor",
                         icon = Icons.Default.Logout,
                         accent = TvColors.Rose,
                         onClick = { viewModel.logout() }
+                    )
+                }
+            }
+        }
+
+        // Card de Atualização via GitHub
+        val upd = uiState.updateInfo
+        Surface(
+            color = TvColors.Surface,
+            border = BorderStroke(
+                width = if (upd?.hasUpdate == true) 1.5.dp else 1.dp,
+                color = if (upd?.hasUpdate == true) TvColors.Emerald.copy(alpha = 0.7f) else TvColors.CardBorder
+            ),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("ATUALIZAÇÃO DO APLICATIVO (GITHUB)", color = TvColors.Emerald, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text(
+                    text = buildString {
+                        append("Versão instalada: v${uiState.appVersion}")
+                        if (upd != null) {
+                            append("  •  GitHub: v${upd.latestVersion}")
+                            if (upd.hasUpdate) append(" (Nova versão disponível!)") else append(" (Atualizado)")
+                        }
+                    },
+                    color = TvColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Origem oficial: github.com/leirson/phplayer/phplayertv.apk",
+                    color = TvColors.TextMuted,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (!upd?.changelog.isNullOrBlank()) {
+                    Text(
+                        text = "Novidades: ${upd?.changelog}",
+                        color = TvColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+                if (!uiState.updateStatusMsg.isNullOrBlank()) {
+                    Text(
+                        text = uiState.updateStatusMsg,
+                        color = if (upd?.hasUpdate == true || uiState.isDownloadingUpdate) TvColors.Emerald else TvColors.Cyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (uiState.isDownloadingUpdate) {
+                    LinearProgressIndicator(
+                        progress = { (uiState.updateProgress / 100f).coerceIn(0f, 1f) },
+                        color = TvColors.Emerald,
+                        trackColor = TvColors.CardBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvActionButton(
+                        label = if (uiState.isCheckingUpdate) "Verificando..." else "Verificar Atualização",
+                        icon = Icons.Default.Refresh,
+                        accent = TvColors.Cyan,
+                        onClick = { viewModel.checkForAppUpdate(manual = true) }
+                    )
+                    TvActionButton(
+                        label = when {
+                            uiState.isDownloadingUpdate -> "Baixando ${uiState.updateProgress}%..."
+                            upd?.hasUpdate == true -> "Atualizar para v${upd.latestVersion}"
+                            else -> "Baixar e Reinstalar APK"
+                        },
+                        icon = Icons.Default.Download,
+                        accent = TvColors.Emerald,
+                        active = upd?.hasUpdate == true,
+                        onClick = { viewModel.downloadAndInstallUpdate() }
                     )
                 }
             }
@@ -1738,7 +2282,7 @@ private fun SettingsTab(
                 Text("• Seta Esquerda / Direita (com controles ocultos): Retroceder / Avançar 15 segundos", color = TvColors.TextSecondary, fontSize = 13.sp)
                 Text("• Botão Capítulos / CH+ / CH-: Abrir lista de capítulos e saltar entre músicas do show", color = TvColors.TextSecondary, fontSize = 13.sp)
                 Text("• Botão CC: Ativar ou desativar legendas sincronizadas (show inteiro e por capítulo)", color = TvColors.TextSecondary, fontSize = 13.sp)
-                Text("• Versão do Aplicativo Android TV: v1.8.8", color = TvColors.TextMuted, fontSize = 12.sp)
+                Text("• Versão do Aplicativo Android TV: v${uiState.appVersion}", color = TvColors.TextMuted, fontSize = 12.sp)
             }
         }
     }

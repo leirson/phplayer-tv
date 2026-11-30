@@ -5,13 +5,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.musicplayer.phptv.data.AlbumGroup
+import com.musicplayer.phptv.data.AppUpdateInfo
 import com.musicplayer.phptv.data.ArtistGroup
 import com.musicplayer.phptv.data.PhPlayerApi
 import com.musicplayer.phptv.data.PingResult
 import com.musicplayer.phptv.data.Playlist
 import com.musicplayer.phptv.data.PodcastShow
 import com.musicplayer.phptv.data.RadioStation
+import com.musicplayer.phptv.data.SavedProfile
 import com.musicplayer.phptv.data.Track
+import com.musicplayer.phptv.data.TvAppUpdater
 import com.musicplayer.phptv.data.UserSession
 import com.musicplayer.phptv.data.VideoItem
 import com.musicplayer.phptv.player.TvMediaManager
@@ -22,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class TvNavTab(val title: String) {
     HOME("Início"),
@@ -40,6 +45,8 @@ enum class TvNavTab(val title: String) {
 data class TvAppUiState(
     val serverUrl: String = PhPlayerApi.DEFAULT_SERVER_URL,
     val user: UserSession? = null,
+    val savedProfiles: List<SavedProfile> = emptyList(),
+    val showProfilePicker: Boolean = false,
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
     val isLoadingLibrary: Boolean = false,
@@ -69,7 +76,15 @@ data class TvAppUiState(
     val radios: List<RadioStation> = emptyList(),
     val podcasts: List<PodcastShow> = emptyList(),
     val shows: List<VideoItem> = emptyList(),
-    val clips: List<VideoItem> = emptyList()
+    val clips: List<VideoItem> = emptyList(),
+
+    val appVersion: String = "1.9.7",
+    val updateInfo: AppUpdateInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateProgress: Int = 0,
+    val updateStatusMsg: String? = null,
+    val updateBannerDismissed: Boolean = false
 ) {
     val favoriteTracks: List<Track>
         get() = tracks.filter { favoriteIds.contains(it.id) }
@@ -81,32 +96,191 @@ class MainViewModel(
     val mediaManager: TvMediaManager
 ) : ViewModel() {
 
-    private val prefs = context.applicationContext.getSharedPreferences("phplayer_tv_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("phplayer_tv_prefs", Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(
         TvAppUiState(
-            serverUrl = prefs.getString("server_url", PhPlayerApi.DEFAULT_SERVER_URL) ?: PhPlayerApi.DEFAULT_SERVER_URL
+            serverUrl = prefs.getString("server_url", PhPlayerApi.DEFAULT_SERVER_URL) ?: PhPlayerApi.DEFAULT_SERVER_URL,
+            appVersion = TvAppUpdater.getCurrentVersion(appContext)
         )
     )
     val uiState: StateFlow<TvAppUiState> = _uiState.asStateFlow()
 
     init {
         val savedUrl = prefs.getString("server_url", PhPlayerApi.DEFAULT_SERVER_URL) ?: PhPlayerApi.DEFAULT_SERVER_URL
-        val savedUser = prefs.getString("username", "") ?: ""
-        val savedRole = prefs.getString("role", "ouvinte") ?: "ouvinte"
         api.updateServerUrl(savedUrl)
-        if (savedUser.isNotBlank()) {
-            api.currentUsername = savedUser
+        val profiles = loadSavedProfiles(savedUrl)
+        if (profiles.isNotEmpty()) {
             _uiState.update {
                 it.copy(
-                    serverUrl = api.serverUrl,
-                    user = UserSession(savedUser, savedRole),
-                    isConnected = true
+                    serverUrl = profiles.first().serverUrl.ifBlank { api.serverUrl },
+                    savedProfiles = profiles,
+                    showProfilePicker = true,
+                    isConnected = false
                 )
             }
-            refreshAllData()
         } else {
             testServerConnection(savedUrl)
+        }
+        checkForAppUpdate(manual = false)
+    }
+
+    private fun loadSavedProfiles(fallbackServer: String): List<SavedProfile> {
+        val result = mutableListOf<SavedProfile>()
+        val rawJson = prefs.getString("saved_profiles_json", "").orEmpty()
+        if (rawJson.isNotBlank()) {
+            runCatching {
+                val arr = JSONArray(rawJson)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val uName = obj.optString("username", "").trim()
+                    if (uName.isBlank()) continue
+                    result.add(
+                        SavedProfile(
+                            username = uName,
+                            role = obj.optString("role", "ouvinte").ifBlank { "ouvinte" },
+                            serverUrl = obj.optString("serverUrl", fallbackServer).ifBlank { fallbackServer },
+                            colorIndex = obj.optInt("colorIndex", i % 6).coerceIn(0, 5),
+                            lastUsedAt = obj.optLong("lastUsedAt", 0L)
+                        )
+                    )
+                }
+            }
+        }
+        // Migração automática de sessão anterior salva em SharedPreferences
+        if (result.isEmpty()) {
+            val legacyUser = prefs.getString("username", "").orEmpty().trim()
+            val legacyRole = prefs.getString("role", "ouvinte").orEmpty().ifBlank { "ouvinte" }
+            if (legacyUser.isNotBlank() && !legacyUser.equals("visitante", ignoreCase = true)) {
+                val migrated = SavedProfile(
+                    username = legacyUser,
+                    role = legacyRole,
+                    serverUrl = fallbackServer,
+                    colorIndex = 0,
+                    lastUsedAt = System.currentTimeMillis()
+                )
+                result.add(migrated)
+                persistSavedProfiles(result)
+            }
+        }
+        return result.sortedByDescending { it.lastUsedAt }
+    }
+
+    private fun persistSavedProfiles(list: List<SavedProfile>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("username", p.username)
+                    .put("role", p.role)
+                    .put("serverUrl", p.serverUrl)
+                    .put("colorIndex", p.colorIndex)
+                    .put("lastUsedAt", p.lastUsedAt)
+            )
+        }
+        prefs.edit().putString("saved_profiles_json", arr.toString()).apply()
+    }
+
+    private fun upsertSavedProfile(session: UserSession, serverUrl: String): List<SavedProfile> {
+        val cleanUrl = serverUrl.trim().trimEnd('/')
+        val current = _uiState.value.savedProfiles.toMutableList()
+        val existingIdx = current.indexOfFirst {
+            it.username.equals(session.username, ignoreCase = true) &&
+                it.serverUrl.equals(cleanUrl, ignoreCase = true)
+        }
+        val now = System.currentTimeMillis()
+        if (existingIdx >= 0) {
+            val prev = current[existingIdx]
+            current[existingIdx] = prev.copy(
+                username = session.username,
+                role = session.role,
+                serverUrl = cleanUrl,
+                lastUsedAt = now
+            )
+        } else {
+            current.add(
+                SavedProfile(
+                    username = session.username,
+                    role = session.role,
+                    serverUrl = cleanUrl,
+                    colorIndex = current.size % 6,
+                    lastUsedAt = now
+                )
+            )
+        }
+        val sorted = current.sortedByDescending { it.lastUsedAt }
+        persistSavedProfiles(sorted)
+        return sorted
+    }
+
+    fun selectSavedProfile(profile: SavedProfile) {
+        val targetUrl = profile.serverUrl.ifBlank { _uiState.value.serverUrl }
+        api.updateServerUrl(targetUrl)
+        api.currentUsername = profile.username
+        val session = UserSession(profile.username, profile.role)
+        val updatedProfiles = upsertSavedProfile(session, api.serverUrl)
+        prefs.edit()
+            .putString("server_url", api.serverUrl)
+            .putString("username", session.username)
+            .putString("role", session.role)
+            .apply()
+        _uiState.update {
+            it.copy(
+                serverUrl = api.serverUrl,
+                user = session,
+                savedProfiles = updatedProfiles,
+                showProfilePicker = false,
+                isConnected = true,
+                authError = null
+            )
+        }
+        refreshAllData()
+    }
+
+    fun removeSavedProfile(profile: SavedProfile) {
+        val updated = _uiState.value.savedProfiles.filterNot {
+            it.username.equals(profile.username, ignoreCase = true) &&
+                it.serverUrl.equals(profile.serverUrl, ignoreCase = true)
+        }
+        persistSavedProfiles(updated)
+        _uiState.update {
+            it.copy(
+                savedProfiles = updated,
+                showProfilePicker = updated.isNotEmpty()
+            )
+        }
+        if (updated.isEmpty()) {
+            testServerConnection(_uiState.value.serverUrl)
+        }
+    }
+
+    fun openAddProfileLogin() {
+        _uiState.update {
+            it.copy(
+                showProfilePicker = false,
+                isConnected = false,
+                authError = null
+            )
+        }
+        testServerConnection(_uiState.value.serverUrl)
+    }
+
+    fun switchProfile() {
+        mediaManager.closeVideoPlayer()
+        if (mediaManager.audioPlayer.isPlaying) mediaManager.audioPlayer.pause()
+        api.currentUsername = ""
+        val profiles = _uiState.value.savedProfiles
+        _uiState.update {
+            TvAppUiState(
+                serverUrl = it.serverUrl,
+                savedProfiles = profiles,
+                showProfilePicker = profiles.isNotEmpty(),
+                pingResult = it.pingResult,
+                appVersion = it.appVersion,
+                updateInfo = it.updateInfo,
+                updateBannerDismissed = it.updateBannerDismissed
+            )
         }
     }
 
@@ -146,6 +320,7 @@ class MainViewModel(
             val res = api.login(cleanUser, password)
             res.onSuccess { session ->
                 val canonicalUrl = api.serverUrl
+                val updatedProfiles = upsertSavedProfile(session, canonicalUrl)
                 prefs.edit()
                     .putString("server_url", canonicalUrl)
                     .putString("username", session.username)
@@ -156,6 +331,8 @@ class MainViewModel(
                         serverUrl = canonicalUrl,
                         isConnecting = false,
                         user = session,
+                        savedProfiles = updatedProfiles,
+                        showProfilePicker = false,
                         isConnected = true,
                         authError = null
                     )
@@ -179,13 +356,12 @@ class MainViewModel(
         api.currentUsername = ""
         prefs.edit()
             .putString("server_url", norm)
-            .remove("username")
-            .remove("role")
             .apply()
         _uiState.update {
             it.copy(
                 serverUrl = norm,
                 user = UserSession("visitante", "ouvinte"),
+                showProfilePicker = false,
                 isConnected = true,
                 authError = null
             )
@@ -197,11 +373,16 @@ class MainViewModel(
         mediaManager.closeVideoPlayer()
         if (mediaManager.audioPlayer.isPlaying) mediaManager.audioPlayer.pause()
         api.currentUsername = ""
-        prefs.edit().remove("username").remove("role").apply()
+        val profiles = _uiState.value.savedProfiles
         _uiState.update {
             TvAppUiState(
                 serverUrl = it.serverUrl,
-                pingResult = it.pingResult
+                savedProfiles = profiles,
+                showProfilePicker = false,
+                pingResult = it.pingResult,
+                appVersion = it.appVersion,
+                updateInfo = it.updateInfo,
+                updateBannerDismissed = it.updateBannerDismissed
             )
         }
     }
@@ -390,6 +571,90 @@ class MainViewModel(
                 _uiState.update { it.copy(lyricsLoading = false, currentLyrics = lyrics) }
             }
         }
+    }
+
+    fun checkForAppUpdate(manual: Boolean = true) {
+        if (_uiState.value.isCheckingUpdate || _uiState.value.isDownloadingUpdate) return
+        _uiState.update {
+            it.copy(
+                isCheckingUpdate = true,
+                updateStatusMsg = if (manual) "Verificando nova versão no GitHub..." else it.updateStatusMsg
+            )
+        }
+        viewModelScope.launch {
+            val res = TvAppUpdater.checkForUpdate(appContext, _uiState.value.serverUrl)
+            res.onSuccess { info ->
+                _uiState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        appVersion = info.currentVersion,
+                        updateInfo = info,
+                        updateBannerDismissed = if (manual && info.hasUpdate) false else it.updateBannerDismissed,
+                        updateStatusMsg = when {
+                            info.hasUpdate -> "Nova versão v${info.latestVersion} disponível no GitHub!"
+                            manual -> "Você já está na versão mais recente (v${info.currentVersion})."
+                            else -> null
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        updateStatusMsg = if (manual) (err.message ?: "Falha ao verificar atualização.") else null
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        if (_uiState.value.isDownloadingUpdate) return
+        val info = _uiState.value.updateInfo
+        val urls = info?.fallbackUrls?.takeIf { it.isNotEmpty() } ?: listOf(
+            "https://raw.githubusercontent.com/leirson/phplayer/main/phplayertv.apk",
+            "https://github.com/leirson/phplayer/raw/main/phplayertv.apk",
+            "https://github.com/leirson/phplayer/releases/latest/download/phplayertv.apk"
+        )
+        _uiState.update {
+            it.copy(
+                isDownloadingUpdate = true,
+                updateProgress = 2,
+                updateStatusMsg = "Preparando download de phplayertv.apk..."
+            )
+        }
+        viewModelScope.launch {
+            val downloadRes = TvAppUpdater.downloadApk(appContext, urls) { pct, status ->
+                _uiState.update {
+                    it.copy(
+                        updateProgress = pct,
+                        updateStatusMsg = status
+                    )
+                }
+            }
+            downloadRes.onSuccess { apkFile ->
+                val installRes = TvAppUpdater.launchApkInstall(appContext, apkFile)
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateProgress = 100,
+                        updateStatusMsg = installRes.getOrElse { e -> e.message ?: "Erro ao abrir instalador." }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateProgress = 0,
+                        updateStatusMsg = err.message ?: "Falha ao baixar phplayertv.apk."
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _uiState.update { it.copy(updateBannerDismissed = true) }
     }
 
     class Factory(

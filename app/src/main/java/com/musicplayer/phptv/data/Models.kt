@@ -8,6 +8,17 @@ data class UserSession(
         get() = role.equals("admin", ignoreCase = true)
 }
 
+data class SavedProfile(
+    val username: String,
+    val role: String = "ouvinte",
+    val serverUrl: String = "",
+    val colorIndex: Int = 0,
+    val lastUsedAt: Long = 0L
+) {
+    val isAdmin: Boolean
+        get() = role.equals("admin", ignoreCase = true)
+}
+
 data class PingResult(
     val online: Boolean,
     val version: String,
@@ -16,6 +27,16 @@ data class PingResult(
     val artistsCount: Int,
     val albumsCount: Int,
     val error: String? = null
+)
+
+data class AppUpdateInfo(
+    val currentVersion: String,
+    val latestVersion: String,
+    val hasUpdate: Boolean,
+    val downloadUrl: String,
+    val fallbackUrls: List<String> = emptyList(),
+    val changelog: String = "",
+    val repoUrl: String = ""
 )
 
 data class Track(

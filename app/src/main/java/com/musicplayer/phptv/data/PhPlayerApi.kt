@@ -120,6 +120,9 @@ class PhPlayerApi(
     fun buildTrackStreamUrl(trackId: String): String =
         apiEndpoint("stream", mapOf("id" to trackId))
 
+    fun buildProxyAudioUrl(targetUrl: String, name: String = ""): String =
+        apiEndpoint("proxy_radio", mapOf("url" to targetUrl, "name" to name))
+
     fun buildRadioStreamUrl(station: RadioStation, useProxy: Boolean = false): String {
         val target = station.resolvedUrl.ifBlank { station.url }
         return if (useProxy) {
@@ -155,7 +158,7 @@ class PhPlayerApi(
         val reqBuilder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("User-Agent", "PHPlayerAndroidTV/1.8.8")
+            .header("User-Agent", "PHPlayerAndroidTV/1.9.0")
             .get()
         if (currentUsername.isNotBlank()) {
             reqBuilder.header("X-Username", currentUsername)
@@ -178,7 +181,7 @@ class PhPlayerApi(
             val reqBuilder = Request.Builder()
                 .url(targetUrl)
                 .header("Accept", "application/json")
-                .header("User-Agent", "PHPlayerAndroidTV/1.8.8")
+                .header("User-Agent", "PHPlayerAndroidTV/1.9.0")
                 .post(jsonText.toRequestBody(JSON_MEDIA_TYPE))
             if (sendAuthHeader && currentUsername.isNotBlank()) {
                 reqBuilder.header("X-Username", currentUsername)

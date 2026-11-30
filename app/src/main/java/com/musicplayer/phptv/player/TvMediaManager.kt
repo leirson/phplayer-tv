@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.musicplayer.phptv.data.PhPlayerApi
@@ -96,7 +97,7 @@ class TvMediaManager(
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(20_000)
         .setReadTimeoutMs(30_000)
-        .setUserAgent("Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+        .setUserAgent("PHPlayerTV/1.9 (Linux; Android TV) ExoPlayer")
 
     val audioPlayer: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
         .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
@@ -122,7 +123,8 @@ class TvMediaManager(
     val videoState: StateFlow<VideoPlaybackState> = _videoState.asStateFlow()
 
     private var radioProxyRetried = false
-    private var trackDirectRetried = false
+    private var trackFallbackUrls: List<String> = emptyList()
+    private var trackFallbackIndex = 0
     private var videoFallbackTried = false
     private var toastJob: Job? = null
     private var videoSessionId = 0
@@ -157,23 +159,16 @@ class TvMediaManager(
                     audioPlayer.setMediaItem(MediaItem.fromUri(proxyUrl))
                     audioPlayer.prepare()
                     audioPlayer.playWhenReady = true
-                } else if (track != null && !trackDirectRetried) {
-                    val directFallback = track.remoteUrl.ifBlank {
-                        if (track.fileName.startsWith("http://", ignoreCase = true) ||
-                            track.fileName.startsWith("https://", ignoreCase = true)
-                        ) track.fileName else ""
-                    }
-                    if (directFallback.isNotBlank()) {
-                        trackDirectRetried = true
-                        _audioState.update { it.copy(error = null) }
-                        audioPlayer.setMediaItem(MediaItem.fromUri(directFallback))
-                        audioPlayer.prepare()
-                        audioPlayer.playWhenReady = true
-                        return
-                    }
-                    _audioState.update { it.copy(error = "Falha na reprodução: ${error.errorCodeName}") }
+                } else if (track != null && trackFallbackIndex < trackFallbackUrls.size) {
+                    val nextUrl = trackFallbackUrls[trackFallbackIndex++]
+                    _audioState.update { it.copy(isBuffering = true, error = null) }
+                    audioPlayer.setMediaItem(MediaItem.fromUri(nextUrl))
+                    audioPlayer.prepare()
+                    audioPlayer.playWhenReady = true
                 } else {
-                    _audioState.update { it.copy(error = "Falha na reprodução: ${error.errorCodeName}") }
+                    val httpCode = findHttpStatusCode(error)
+                    val reason = if (httpCode != null) "HTTP $httpCode" else error.errorCodeName
+                    _audioState.update { it.copy(isBuffering = false, error = "Falha na reprodução ($reason)") }
                 }
             }
         })
@@ -268,23 +263,68 @@ class TvMediaManager(
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
         stopVideoInternal()
         radioProxyRetried = false
-        trackDirectRetried = false
         val track = tracks[idx]
+
+        val streamUrl = api.buildTrackStreamUrl(track.id)
+        val directRemote = track.remoteUrl.ifBlank {
+            if (track.fileName.startsWith("http://", ignoreCase = true) ||
+                track.fileName.startsWith("https://", ignoreCase = true)
+            ) track.fileName else ""
+        }
+        val staticFileUrl = if (track.fileName.isNotBlank() &&
+            !track.fileName.startsWith("http://", ignoreCase = true) &&
+            !track.fileName.startsWith("https://", ignoreCase = true)
+        ) {
+            api.buildMediaUrl(track.fileName)
+        } else ""
+
+        val candidates = buildList {
+            if (track.isPodcast && directRemote.isNotBlank()) {
+                // Para podcasts remotos: tenta stream do servidor primeiro, depois direto da TV, arquivo estático e proxy
+                add(streamUrl)
+                add(directRemote)
+                if (staticFileUrl.isNotBlank()) add(staticFileUrl)
+                add(api.buildProxyAudioUrl(directRemote, track.title))
+            } else {
+                add(streamUrl)
+                if (directRemote.isNotBlank()) add(directRemote)
+                if (staticFileUrl.isNotBlank()) add(staticFileUrl)
+                if (directRemote.isNotBlank()) add(api.buildProxyAudioUrl(directRemote, track.title))
+            }
+        }.filter { it.isNotBlank() }.distinct()
+
+        val primaryUrl = candidates.firstOrNull() ?: streamUrl
+        trackFallbackUrls = candidates.drop(1)
+        trackFallbackIndex = 0
+
         _audioState.update {
             it.copy(
                 queue = tracks,
                 currentIndex = idx,
                 activeRadio = null,
+                isBuffering = true,
                 positionSec = 0.0,
                 durationSec = track.duration,
                 error = null
             )
         }
-        val streamUrl = api.buildTrackStreamUrl(track.id)
-        audioPlayer.setMediaItem(MediaItem.fromUri(streamUrl))
+        audioPlayer.setMediaItem(MediaItem.fromUri(primaryUrl))
         audioPlayer.prepare()
         audioPlayer.playWhenReady = true
         scope.launch { api.logPlay(username, track.id) }
+    }
+
+    private fun findHttpStatusCode(error: Throwable?): Int? {
+        var cur = error
+        var depth = 0
+        while (cur != null && depth < 8) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) {
+                return cur.responseCode
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
     }
 
     fun playRadio(station: RadioStation) {
