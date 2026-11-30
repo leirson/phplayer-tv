@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Delete
@@ -128,9 +130,20 @@ fun TvMainShell(viewModel: MainViewModel) {
     val videoState by viewModel.mediaManager.videoState.collectAsState()
 
     if (videoState.isOpen) {
+        val currentVideo = videoState.currentVideo
+        val isCurrentWatched = currentVideo != null && uiState.watchedVideoKeys.contains(currentVideo.watchedKey)
         TvVideoPlayerScreen(
             mediaManager = viewModel.mediaManager,
             isAdmin = uiState.user?.isAdmin == true,
+            isWatched = isCurrentWatched,
+            onToggleWatched = {
+                currentVideo?.let { v ->
+                    val nowWatched = viewModel.toggleVideoWatched(v)
+                    viewModel.mediaManager.showVideoToast(
+                        if (nowWatched) "Vídeo marcado como visto" else "Vídeo desmarcado como visto"
+                    )
+                }
+            },
             onClose = { viewModel.mediaManager.closeVideoPlayer() }
         )
         return
@@ -1092,6 +1105,7 @@ private fun TvContentRouter(
             title = "Shows em Vídeo",
             subtitle = "Reprodução HD com capítulos navegáveis, legendas sincronizadas e áudio multi-faixa",
             videos = uiState.shows,
+            watchedVideoKeys = uiState.watchedVideoKeys,
             accent = TvColors.Violet,
             selectedArtist = uiState.videoArtistFilter,
             onSelectArtist = { viewModel.setVideoArtistFilter(it) },
@@ -1101,6 +1115,7 @@ private fun TvContentRouter(
             title = "Videoclipes",
             subtitle = "Clipes musicais em alta definição via streaming direto da API",
             videos = uiState.clips,
+            watchedVideoKeys = uiState.watchedVideoKeys,
             accent = TvColors.Rose,
             selectedArtist = uiState.videoArtistFilter,
             onSelectArtist = { viewModel.setVideoArtistFilter(it) },
@@ -1201,6 +1216,7 @@ private fun HomeTab(
                         VideoPosterCard(
                             video = show,
                             accent = TvColors.Violet,
+                            isWatched = uiState.watchedVideoKeys.contains(show.watchedKey),
                             modifier = Modifier.width(270.dp),
                             onClick = { viewModel.openVideo(featuredShows, idx) }
                         )
@@ -1220,6 +1236,7 @@ private fun HomeTab(
                         VideoPosterCard(
                             video = clip,
                             accent = TvColors.Rose,
+                            isWatched = uiState.watchedVideoKeys.contains(clip.watchedKey),
                             modifier = Modifier.width(250.dp),
                             onClick = { viewModel.openVideo(featuredClips, idx) }
                         )
@@ -1775,6 +1792,7 @@ private fun VideosTab(
     title: String,
     subtitle: String,
     videos: List<VideoItem>,
+    watchedVideoKeys: Set<String>,
     accent: Color,
     selectedArtist: String?,
     onSelectArtist: (String?) -> Unit,
@@ -1787,6 +1805,9 @@ private fun VideosTab(
         if (selectedArtist == null) videos
         else videos.filter { it.artist.equals(selectedArtist, ignoreCase = true) }
     }
+    val watchedCount = remember(filteredVideos, watchedVideoKeys) {
+        filteredVideos.count { watchedVideoKeys.contains(it.watchedKey) }
+    }
 
     Column(
         modifier = Modifier
@@ -1794,9 +1815,10 @@ private fun VideosTab(
             .padding(horizontal = 28.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        val watchedSummary = if (watchedCount > 0) " • $watchedCount visto(s)" else ""
         PageHeader(
             title = title,
-            subtitle = "${filteredVideos.size} vídeos • $subtitle"
+            subtitle = "${filteredVideos.size} vídeos$watchedSummary • $subtitle"
         )
 
         if (artists.size > 1) {
@@ -1836,6 +1858,7 @@ private fun VideosTab(
                     VideoPosterCard(
                         video = item,
                         accent = accent,
+                        isWatched = watchedVideoKeys.contains(item.watchedKey),
                         onClick = { onPlayVideo(filteredVideos, idx) }
                     )
                 }
@@ -2081,6 +2104,7 @@ private fun SearchTab(
                                 VideoPosterCard(
                                     video = vid,
                                     accent = if (vid.type == "shows") TvColors.Violet else TvColors.Rose,
+                                    isWatched = uiState.watchedVideoKeys.contains(vid.watchedKey),
                                     modifier = Modifier.width(250.dp),
                                     onClick = { viewModel.openVideo(matchedVideos, idx) }
                                 )
@@ -2152,7 +2176,7 @@ private fun SettingsTab(
                 Text("SERVIDOR CONECTADO", color = TvColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 Text(uiState.serverUrl, color = TvColors.TextPrimary, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
                 Text(
-                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "1.9.7"}",
+                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "1.9.9"}",
                     color = TvColors.TextSecondary,
                     fontSize = 13.sp
                 )
@@ -2650,7 +2674,8 @@ private fun VideoPosterCard(
     video: VideoItem,
     accent: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isWatched: Boolean = false
 ) {
     TvFocusableCard(
         onClick = onClick,
@@ -2670,6 +2695,37 @@ private fun VideoPosterCard(
                     accent = accent,
                     modifier = Modifier.fillMaxSize()
                 )
+                // Selo Checked (Vídeo já visto) no canto superior esquerdo
+                if (isWatched) {
+                    Surface(
+                        color = TvColors.Emerald,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.5.dp, Color(0xFF060A13)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Vídeo já visto",
+                                tint = Color(0xFF03111F),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "VISTO",
+                                color = Color(0xFF03111F),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                }
                 // Badges no canto superior direito
                 Row(
                     modifier = Modifier
@@ -2733,14 +2789,28 @@ private fun VideoPosterCard(
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = video.title,
-                    color = TvColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = video.title,
+                        color = TvColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isWatched) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Já visto",
+                            tint = TvColors.Emerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
                 Text(
                     text = video.artist.ifBlank { if (video.type == "shows") "Show" else "Clipe" },
                     color = accent,

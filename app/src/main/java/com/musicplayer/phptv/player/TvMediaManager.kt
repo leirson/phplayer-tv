@@ -128,6 +128,9 @@ class TvMediaManager(
     private var videoFallbackTried = false
     private var toastJob: Job? = null
     private var videoSessionId = 0
+    private var watchedReportedForSession = -1
+
+    var onVideoWatched: ((VideoItem) -> Unit)? = null
 
     init {
         audioPlayer.addListener(object : Player.Listener {
@@ -176,6 +179,9 @@ class TvMediaManager(
         videoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _videoState.update { it.copy(isPlaying = isPlaying) }
+                if (isPlaying) {
+                    reportCurrentVideoWatchedIfNeeded()
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -192,7 +198,11 @@ class TvMediaManager(
                         }
                     )
                 }
+                if (playbackState == Player.STATE_READY && videoPlayer.playWhenReady) {
+                    reportCurrentVideoWatchedIfNeeded()
+                }
                 if (playbackState == Player.STATE_ENDED && _videoState.value.isOpen) {
+                    reportCurrentVideoWatchedIfNeeded()
                     playAdjacentVideo(1)
                 }
             }
@@ -604,6 +614,14 @@ class TvMediaManager(
 
     fun closeVideoPlayer() {
         stopVideoInternal()
+    }
+
+    private fun reportCurrentVideoWatchedIfNeeded() {
+        val st = _videoState.value
+        val current = st.currentVideo ?: return
+        if (!st.isOpen || watchedReportedForSession == videoSessionId) return
+        watchedReportedForSession = videoSessionId
+        onVideoWatched?.invoke(current)
     }
 
     private fun stopVideoInternal() {

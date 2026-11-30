@@ -121,6 +121,8 @@ data class VideoItem(
 ) {
     val bestPoster: String
         get() = poster.ifBlank { fallbackPoster }
+    val watchedKey: String
+        get() = "${type.lowercase()}|${file.ifBlank { fileName }}"
 }
 
 data class VideoChapter(

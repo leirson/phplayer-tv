@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
@@ -103,6 +104,8 @@ import kotlinx.coroutines.launch
 fun TvVideoPlayerScreen(
     mediaManager: TvMediaManager,
     isAdmin: Boolean,
+    isWatched: Boolean = false,
+    onToggleWatched: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val state by mediaManager.videoState.collectAsState()
@@ -434,13 +437,29 @@ fun TvVideoPlayerScreen(
                     }
 
                     Spacer(Modifier.width(16.dp))
-                    TvActionButton(
-                        label = "Fechar",
-                        icon = Icons.Default.Close,
-                        accent = TvColors.Rose,
-                        compact = true,
-                        onClick = onClose
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TvActionButton(
+                            label = if (isWatched) "Visto" else "Marcar visto",
+                            icon = Icons.Default.CheckCircle,
+                            accent = TvColors.Emerald,
+                            active = isWatched,
+                            compact = true,
+                            onClick = {
+                                wakeControls()
+                                onToggleWatched()
+                            }
+                        )
+                        TvActionButton(
+                            label = "Fechar",
+                            icon = Icons.Default.Close,
+                            accent = TvColors.Rose,
+                            compact = true,
+                            onClick = onClose
+                        )
+                    }
                 }
 
                 // Barra Inferior de Controles + Progresso

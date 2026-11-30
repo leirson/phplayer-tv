@@ -77,8 +77,9 @@ data class TvAppUiState(
     val podcasts: List<PodcastShow> = emptyList(),
     val shows: List<VideoItem> = emptyList(),
     val clips: List<VideoItem> = emptyList(),
+    val watchedVideoKeys: Set<String> = emptySet(),
 
-    val appVersion: String = "1.9.7",
+    val appVersion: String = "1.9.9",
     val updateInfo: AppUpdateInfo? = null,
     val isCheckingUpdate: Boolean = false,
     val isDownloadingUpdate: Boolean = false,
@@ -123,7 +124,49 @@ class MainViewModel(
         } else {
             testServerConnection(savedUrl)
         }
+        mediaManager.onVideoWatched = { video ->
+            markVideoWatched(video)
+        }
         checkForAppUpdate(manual = false)
+    }
+
+    private fun watchedPrefsKey(serverUrl: String, username: String): String {
+        val cleanUrl = serverUrl.trim().trimEnd('/').lowercase()
+        val cleanUser = username.trim().lowercase().ifBlank { "visitante" }
+        return "watched_videos_${cleanUrl}_$cleanUser"
+    }
+
+    private fun loadWatchedVideoKeys(serverUrl: String, username: String): Set<String> {
+        val key = watchedPrefsKey(serverUrl, username)
+        return prefs.getStringSet(key, emptySet())?.toSet() ?: emptySet()
+    }
+
+    private fun persistWatchedVideoKeys(serverUrl: String, username: String, keys: Set<String>) {
+        val key = watchedPrefsKey(serverUrl, username)
+        prefs.edit().putStringSet(key, HashSet(keys)).apply()
+    }
+
+    fun markVideoWatched(video: VideoItem) {
+        val vKey = video.watchedKey
+        if (vKey.isBlank()) return
+        val st = _uiState.value
+        if (st.watchedVideoKeys.contains(vKey)) return
+        val updated = st.watchedVideoKeys + vKey
+        val uName = st.user?.username.orEmpty().ifBlank { "visitante" }
+        persistWatchedVideoKeys(st.serverUrl, uName, updated)
+        _uiState.update { it.copy(watchedVideoKeys = updated) }
+    }
+
+    fun toggleVideoWatched(video: VideoItem): Boolean {
+        val vKey = video.watchedKey
+        if (vKey.isBlank()) return false
+        val st = _uiState.value
+        val nowWatched = !st.watchedVideoKeys.contains(vKey)
+        val updated = if (nowWatched) st.watchedVideoKeys + vKey else st.watchedVideoKeys - vKey
+        val uName = st.user?.username.orEmpty().ifBlank { "visitante" }
+        persistWatchedVideoKeys(st.serverUrl, uName, updated)
+        _uiState.update { it.copy(watchedVideoKeys = updated) }
+        return nowWatched
     }
 
     private fun loadSavedProfiles(fallbackServer: String): List<SavedProfile> {
@@ -225,11 +268,13 @@ class MainViewModel(
             .putString("username", session.username)
             .putString("role", session.role)
             .apply()
+        val watched = loadWatchedVideoKeys(api.serverUrl, session.username)
         _uiState.update {
             it.copy(
                 serverUrl = api.serverUrl,
                 user = session,
                 savedProfiles = updatedProfiles,
+                watchedVideoKeys = watched,
                 showProfilePicker = false,
                 isConnected = true,
                 authError = null
@@ -326,12 +371,14 @@ class MainViewModel(
                     .putString("username", session.username)
                     .putString("role", session.role)
                     .apply()
+                val watched = loadWatchedVideoKeys(canonicalUrl, session.username)
                 _uiState.update {
                     it.copy(
                         serverUrl = canonicalUrl,
                         isConnecting = false,
                         user = session,
                         savedProfiles = updatedProfiles,
+                        watchedVideoKeys = watched,
                         showProfilePicker = false,
                         isConnected = true,
                         authError = null
@@ -357,10 +404,12 @@ class MainViewModel(
         prefs.edit()
             .putString("server_url", norm)
             .apply()
+        val watched = loadWatchedVideoKeys(norm, "visitante")
         _uiState.update {
             it.copy(
                 serverUrl = norm,
                 user = UserSession("visitante", "ouvinte"),
+                watchedVideoKeys = watched,
                 showProfilePicker = false,
                 isConnected = true,
                 authError = null
