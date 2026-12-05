@@ -20,6 +20,7 @@ import com.musicplayer.phptv.data.VideoAspectMode
 import com.musicplayer.phptv.data.VideoChapter
 import com.musicplayer.phptv.data.VideoInfo
 import com.musicplayer.phptv.data.VideoItem
+import com.musicplayer.phptv.data.formatTimeSeconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,6 +51,15 @@ data class AudioPlaybackState(
         get() = currentTrack != null || activeRadio != null
 }
 
+data class MtvBannerInfo(
+    val tag: String,
+    val timeLabel: String,
+    val artist: String,
+    val title: String,
+    val subTitle: String,
+    val triggerId: Long
+)
+
 data class VideoPlaybackState(
     val isOpen: Boolean = false,
     val playlist: List<VideoItem> = emptyList(),
@@ -67,6 +77,7 @@ data class VideoPlaybackState(
     val activeChapterIndex: Int = -1,
     val chapterBannerIndex: Int = -1,
     val chapterBannerTrigger: Long = 0L,
+    val mtvBanner: MtvBannerInfo? = null,
     val showSubtitleFile: String = "",
     val showCues: List<SubtitleCue> = emptyList(),
     val chapterCues: List<SubtitleCue> = emptyList(),
@@ -129,6 +140,10 @@ class TvMediaManager(
     private var toastJob: Job? = null
     private var videoSessionId = 0
     private var watchedReportedForSession = -1
+    private var clipIntroShown = false
+    private var clipOutroShown = false
+    private var showIntroShown = false
+    private var lastBannerChapterIdx = -1
 
     var onVideoWatched: ((VideoItem) -> Unit)? = null
 
@@ -245,18 +260,86 @@ class TvMediaManager(
                     } else {
                         ""
                     }
-                    if (absPos != vst.positionSec || activeCh != vst.activeChapterIndex || activeSub != vst.activeSubtitleText) {
-                        val chapterChanged = activeCh != vst.activeChapterIndex && activeCh >= 0
-                        val nowMs = System.currentTimeMillis()
-                        val shouldTriggerBanner = chapterChanged &&
-                            !(vst.chapterBannerIndex == activeCh && (nowMs - vst.chapterBannerTrigger) < 3500L)
+
+                    val item = vst.currentVideo
+                    val nativeDur = (videoPlayer.duration.takeIf { it > 0 } ?: 0L) / 1000.0
+                    val effectiveDur = when {
+                        vst.durationSec > 1.0 -> vst.durationSec
+                        nativeDur > 1.0 -> nativeDur
+                        else -> 0.0
+                    }
+
+                    var newBanner: MtvBannerInfo? = null
+                    var newChapterBannerIdx = vst.chapterBannerIndex
+                    var newChapterBannerTrigger = vst.chapterBannerTrigger
+                    val nowMs = System.currentTimeMillis()
+                    val isActivelyPlaying = vst.isPlaying && !vst.isBuffering
+
+                    if (item != null && isActivelyPlaying) {
+                        if (item.type == "shows" && vst.chapters.isNotEmpty()) {
+                            if (activeCh >= 0 && activeCh != lastBannerChapterIdx) {
+                                lastBannerChapterIdx = activeCh
+                                val ch = vst.chapters[activeCh]
+                                val num = (activeCh + 1).toString().padStart(2, '0')
+                                newChapterBannerIdx = activeCh
+                                newChapterBannerTrigger = nowMs
+                                newBanner = MtvBannerInfo(
+                                    tag = "CAP. $num",
+                                    timeLabel = formatTimeSeconds(ch.timeSeconds),
+                                    artist = item.artist,
+                                    title = ch.title.ifBlank { "Capítulo $num" },
+                                    subTitle = item.title,
+                                    triggerId = nowMs
+                                )
+                            }
+                        } else if (item.type == "shows" && !vst.chaptersLoading && vst.chapters.isEmpty()) {
+                            if (!showIntroShown && absPos >= 0.8) {
+                                showIntroShown = true
+                                val timeLbl = if (effectiveDur > 0.0) formatTimeSeconds(effectiveDur) else item.ext.uppercase()
+                                newBanner = MtvBannerInfo(
+                                    tag = "SHOW",
+                                    timeLabel = timeLbl,
+                                    artist = item.artist,
+                                    title = item.title.ifBlank { item.fileName },
+                                    subTitle = item.subfolder,
+                                    triggerId = nowMs
+                                )
+                            }
+                        } else if (item.type == "clips") {
+                            if (!clipIntroShown && absPos >= 0.8) {
+                                clipIntroShown = true
+                                val timeLbl = if (effectiveDur > 0.0) formatTimeSeconds(effectiveDur) else item.ext.uppercase()
+                                newBanner = MtvBannerInfo(
+                                    tag = "CLIPE",
+                                    timeLabel = timeLbl,
+                                    artist = item.artist,
+                                    title = item.title.ifBlank { item.fileName },
+                                    subTitle = item.subfolder,
+                                    triggerId = nowMs
+                                )
+                            } else if (!clipOutroShown && effectiveDur > 25.0 && (effectiveDur - absPos) <= 12.0 && (effectiveDur - absPos) > 4.0) {
+                                clipOutroShown = true
+                                newBanner = MtvBannerInfo(
+                                    tag = "CLIPE",
+                                    timeLabel = formatTimeSeconds(effectiveDur),
+                                    artist = item.artist,
+                                    title = item.title.ifBlank { item.fileName },
+                                    subTitle = item.subfolder,
+                                    triggerId = nowMs
+                                )
+                            }
+                        }
+                    }
+
+                    if (absPos != vst.positionSec || activeCh != vst.activeChapterIndex || activeSub != vst.activeSubtitleText || newBanner != null) {
                         _videoState.update {
                             it.copy(
                                 positionSec = absPos,
                                 activeChapterIndex = activeCh,
                                 activeSubtitleText = activeSub,
-                                chapterBannerIndex = if (shouldTriggerBanner) activeCh else it.chapterBannerIndex,
-                                chapterBannerTrigger = if (shouldTriggerBanner) nowMs else it.chapterBannerTrigger
+                                chapterBannerIndex = newChapterBannerIdx,
+                                chapterBannerTrigger = newChapterBannerTrigger,
+                                mtvBanner = newBanner ?: it.mtvBanner
                             )
                         }
                     }
@@ -432,6 +515,10 @@ class TvMediaManager(
 
         val mySession = ++videoSessionId
         videoFallbackTried = false
+        clipIntroShown = false
+        clipOutroShown = false
+        showIntroShown = false
+        lastBannerChapterIdx = -1
         val item = playlist[idx]
 
         _videoState.value = VideoPlaybackState(
@@ -526,15 +613,56 @@ class TvMediaManager(
     fun jumpToChapter(index: Int) {
         val st = _videoState.value
         val ch = st.chapters.getOrNull(index) ?: return
+        val item = st.currentVideo
         seekVideoTo(ch.timeSeconds)
         val nowMs = System.currentTimeMillis()
+        lastBannerChapterIdx = index
+        val num = (index + 1).toString().padStart(2, '0')
+        val banner = MtvBannerInfo(
+            tag = "CAP. $num",
+            timeLabel = formatTimeSeconds(ch.timeSeconds),
+            artist = item?.artist.orEmpty(),
+            title = ch.title.ifBlank { "Capítulo $num" },
+            subTitle = item?.title.orEmpty(),
+            triggerId = nowMs
+        )
         _videoState.update {
             it.copy(
                 activeChapterIndex = index,
                 chapterBannerIndex = index,
-                chapterBannerTrigger = nowMs
+                chapterBannerTrigger = nowMs,
+                mtvBanner = banner
             )
         }
+    }
+
+    fun triggerCurrentMtvBanner() {
+        val st = _videoState.value
+        val item = st.currentVideo ?: return
+        val nowMs = System.currentTimeMillis()
+        val ch = st.chapters.getOrNull(st.activeChapterIndex)
+        val banner = if (item.type == "shows" && ch != null) {
+            val num = (st.activeChapterIndex + 1).toString().padStart(2, '0')
+            MtvBannerInfo(
+                tag = "CAP. $num",
+                timeLabel = formatTimeSeconds(ch.timeSeconds),
+                artist = item.artist,
+                title = ch.title.ifBlank { "Capítulo $num" },
+                subTitle = item.title,
+                triggerId = nowMs
+            )
+        } else {
+            val timeLbl = if (st.durationSec > 0.0) formatTimeSeconds(st.durationSec) else item.ext.uppercase()
+            MtvBannerInfo(
+                tag = if (item.type == "shows") "SHOW" else "CLIPE",
+                timeLabel = timeLbl,
+                artist = item.artist,
+                title = item.title.ifBlank { item.fileName },
+                subTitle = item.subfolder,
+                triggerId = nowMs
+            )
+        }
+        _videoState.update { it.copy(mtvBanner = banner) }
     }
 
     fun jumpAdjacentChapter(delta: Int) {
@@ -626,6 +754,10 @@ class TvMediaManager(
 
     private fun stopVideoInternal() {
         videoSessionId++
+        clipIntroShown = false
+        clipOutroShown = false
+        showIntroShown = false
+        lastBannerChapterIdx = -1
         videoPlayer.stop()
         videoPlayer.clearMediaItems()
         _videoState.update { VideoPlaybackState(subtitlesEnabled = it.subtitlesEnabled, aspectMode = it.aspectMode) }

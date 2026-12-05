@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -89,12 +91,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.musicplayer.phptv.data.VideoAspectMode
 import com.musicplayer.phptv.data.VideoChapter
 import com.musicplayer.phptv.data.formatTimeSeconds
+import com.musicplayer.phptv.player.MtvBannerInfo
 import com.musicplayer.phptv.player.TvMediaManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -117,6 +121,7 @@ fun TvVideoPlayerScreen(
     var showMarkChapterDialog by remember { mutableStateOf(false) }
     var newChapterTitle by remember { mutableStateOf("") }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var activeMtvBanner by remember { mutableStateOf<MtvBannerInfo?>(null) }
     var mtvCardVisible by remember { mutableStateOf(false) }
 
     val playButtonFocus = remember { FocusRequester() }
@@ -127,15 +132,17 @@ fun TvVideoPlayerScreen(
         lastInteractionMs = System.currentTimeMillis()
     }
 
-    LaunchedEffect(state.chapterBannerTrigger, state.chapterBannerIndex, video.file) {
-        val hasChapter = video.type == "shows" &&
-            state.chapterBannerTrigger > 0L &&
-            state.chapterBannerIndex in state.chapters.indices
-        if (hasChapter) {
+    LaunchedEffect(video.file) {
+        mtvCardVisible = false
+        activeMtvBanner = null
+    }
+
+    LaunchedEffect(state.mtvBanner?.triggerId, video.file) {
+        val banner = state.mtvBanner
+        if (banner != null && banner.triggerId > 0L) {
+            activeMtvBanner = banner
             mtvCardVisible = true
             delay(6400)
-            mtvCardVisible = false
-        } else {
             mtvCardVisible = false
         }
     }
@@ -204,6 +211,10 @@ fun TvVideoPlayerScreen(
                     }
                     KeyEvent.KEYCODE_CAPTIONS -> {
                         if (state.hasAnySubtitles) mediaManager.toggleVideoSubtitles()
+                        true
+                    }
+                    KeyEvent.KEYCODE_INFO -> {
+                        mediaManager.triggerCurrentMtvBanner()
                         true
                     }
                     else -> {
@@ -284,37 +295,6 @@ fun TvVideoPlayerScreen(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-            }
-        }
-
-        // Efeito estilo MTV (Lower-Third) no canto inferior esquerdo para exibição do nome do capítulo
-        val bannerChapter = state.chapters.getOrNull(state.chapterBannerIndex)
-        AnimatedVisibility(
-            visible = mtvCardVisible && bannerChapter != null && video.type == "shows",
-            enter = slideInHorizontally(
-                animationSpec = tween(360, easing = FastOutSlowInEasing),
-                initialOffsetX = { -it / 2 }
-            ) + fadeIn(animationSpec = tween(260)),
-            exit = slideOutHorizontally(
-                animationSpec = tween(420, easing = FastOutSlowInEasing),
-                targetOffsetX = { -it / 2 }
-            ) + fadeOut(animationSpec = tween(340)),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(
-                    start = 42.dp,
-                    end = if (chaptersDrawerOpen) 390.dp else 48.dp,
-                    bottom = if (controlsVisible) 186.dp else 44.dp
-                )
-        ) {
-            if (bannerChapter != null) {
-                MtvChapterLowerThirdCard(
-                    chapterIndex = state.chapterBannerIndex,
-                    chapter = bannerChapter,
-                    artistName = video.artist,
-                    showTitle = video.title,
-                    replayKey = state.chapterBannerTrigger
                 )
             }
         }
@@ -441,6 +421,17 @@ fun TvVideoPlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        TvActionButton(
+                            label = "MTV",
+                            icon = Icons.Default.Info,
+                            accent = Color(0xFFFFE600),
+                            active = mtvCardVisible,
+                            compact = true,
+                            onClick = {
+                                mediaManager.triggerCurrentMtvBanner()
+                                controlsVisible = false
+                            }
+                        )
                         TvActionButton(
                             label = if (isWatched) "Visto" else "Marcar visto",
                             icon = Icons.Default.CheckCircle,
@@ -628,6 +619,31 @@ fun TvVideoPlayerScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Efeito estilo MTV (Lower-Third) no canto inferior esquerdo (Shows, Capítulos e Clipes) — sempre acima do OSD
+        AnimatedVisibility(
+            visible = mtvCardVisible && activeMtvBanner != null,
+            enter = slideInHorizontally(
+                animationSpec = tween(360, easing = FastOutSlowInEasing),
+                initialOffsetX = { -it / 2 }
+            ) + fadeIn(animationSpec = tween(260)),
+            exit = slideOutHorizontally(
+                animationSpec = tween(420, easing = FastOutSlowInEasing),
+                targetOffsetX = { -it / 2 }
+            ) + fadeOut(animationSpec = tween(340)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .zIndex(20f)
+                .padding(
+                    start = 42.dp,
+                    end = if (chaptersDrawerOpen) 390.dp else 48.dp,
+                    bottom = if (controlsVisible) 188.dp else 44.dp
+                )
+        ) {
+            activeMtvBanner?.let { banner ->
+                MtvLowerThirdCard(banner = banner)
             }
         }
 
@@ -903,18 +919,15 @@ private fun ChapterRowTv(
 }
 
 @Composable
-private fun MtvChapterLowerThirdCard(
-    chapterIndex: Int,
-    chapter: VideoChapter,
-    artistName: String,
-    showTitle: String,
-    replayKey: Long,
+private fun MtvLowerThirdCard(
+    banner: MtvBannerInfo,
     modifier: Modifier = Modifier
 ) {
     val mtvYellow = Color(0xFFFFE600)
     val mtvAmber = Color(0xFFF59E0B)
+    val replayKey = banner.triggerId
 
-    val barScale = remember(replayKey) { Animatable(0f) }
+    val barScale = remember(replayKey) { Animatable(0.05f) }
     val kickerProgress = remember(replayKey) { Animatable(0f) }
     val artistProgress = remember(replayKey) { Animatable(0f) }
     val titleProgress = remember(replayKey) { Animatable(0f) }
@@ -970,23 +983,25 @@ private fun MtvChapterLowerThirdCard(
         )
     }
 
-    val numLabel = "CAP. ${(chapterIndex + 1).toString().padStart(2, '0')}"
-    val cleanArtist = artistName.trim()
-    val cleanTitle = chapter.title.trim().ifBlank { "Capítulo ${chapterIndex + 1}" }
-    val cleanShow = showTitle.trim()
+    val tagLabel = banner.tag.trim().ifBlank { "CLIPE" }
+    val timeLabel = banner.timeLabel.trim()
+    val cleanArtist = banner.artist.trim()
+    val cleanTitle = banner.title.trim().ifBlank { tagLabel }
+    val cleanSub = banner.subTitle.trim()
 
     Row(
         modifier = modifier
-            .widthIn(min = 320.dp, max = 660.dp)
+            .widthIn(min = 320.dp, max = 680.dp)
+            .heightIn(min = 74.dp)
             .height(IntrinsicSize.Min)
             .background(
                 Brush.horizontalGradient(
-                    0.0f to Color(0xDE000000),
-                    0.72f to Color(0xAA000000),
+                    0.0f to Color(0xE6000000),
+                    0.74f to Color(0xB3000000),
                     1.0f to Color.Transparent
                 )
             )
-            .padding(start = 12.dp, end = 34.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 12.dp, end = 36.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Barra vertical amarela clássica estilo MTV
@@ -1005,7 +1020,7 @@ private fun MtvChapterLowerThirdCard(
         Spacer(Modifier.width(14.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            // Linha Kicker: Tag amarela CAP. XX + Equalizador + Tempo
+            // Linha Kicker: Tag amarela (CAP. XX / CLIPE / SHOW) + Equalizador + Tempo
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1020,7 +1035,7 @@ private fun MtvChapterLowerThirdCard(
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = numLabel,
+                        text = tagLabel,
                         color = Color(0xFF050505),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
@@ -1041,16 +1056,18 @@ private fun MtvChapterLowerThirdCard(
                         )
                     }
                 }
-                Text(
-                    text = formatTimeSeconds(chapter.timeSeconds),
-                    style = TextStyle(
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        shadow = broadcastShadow
+                if (timeLabel.isNotBlank()) {
+                    Text(
+                        text = timeLabel,
+                        style = TextStyle(
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            shadow = broadcastShadow
+                        )
                     )
-                )
+                }
             }
 
             // Artista em caixa alta branco
@@ -1073,7 +1090,7 @@ private fun MtvChapterLowerThirdCard(
                 )
             }
 
-            // Título do Capítulo entre aspas em amarelo MTV
+            // Título entre aspas em amarelo MTV
             Text(
                 text = "\"$cleanTitle\"",
                 maxLines = 1,
@@ -1090,10 +1107,13 @@ private fun MtvChapterLowerThirdCard(
                 }
             )
 
-            // Nome do Show abaixo
-            if (cleanShow.isNotBlank() && !cleanShow.equals(cleanTitle, ignoreCase = true)) {
+            // Subtítulo (Nome do Show ou Pasta)
+            if (cleanSub.isNotBlank() &&
+                !cleanSub.equals(cleanTitle, ignoreCase = true) &&
+                !cleanSub.equals(cleanArtist, ignoreCase = true)
+            ) {
                 Text(
-                    text = cleanShow.uppercase(),
+                    text = cleanSub.uppercase(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(

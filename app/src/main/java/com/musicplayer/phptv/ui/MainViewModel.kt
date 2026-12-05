@@ -79,7 +79,7 @@ data class TvAppUiState(
     val clips: List<VideoItem> = emptyList(),
     val watchedVideoKeys: Set<String> = emptySet(),
 
-    val appVersion: String = "1.9.9",
+    val appVersion: String = "2.0.2",
     val updateInfo: AppUpdateInfo? = null,
     val isCheckingUpdate: Boolean = false,
     val isDownloadingUpdate: Boolean = false,
