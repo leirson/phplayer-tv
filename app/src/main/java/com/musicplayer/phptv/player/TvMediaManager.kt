@@ -1,3 +1,5 @@
+@file:OptIn(UnstableApi::class)
+
 package com.musicplayer.phptv.player
 
 import android.content.Context
@@ -7,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -118,7 +121,6 @@ class TvMediaManager(
     private val spectrumAudioProcessor = SpectrumAudioProcessor(bandCount = 24)
     val spectrumBands: StateFlow<FloatArray> = spectrumAudioProcessor.bands
 
-    @OptIn(UnstableApi::class)
     private val audioRenderersFactory = object : DefaultRenderersFactory(context.applicationContext) {
         override fun buildAudioSink(
             context: Context,
@@ -128,7 +130,7 @@ class TvMediaManager(
             return DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(spectrumAudioProcessor))
+                .setAudioProcessors(arrayOf<AudioProcessor>(spectrumAudioProcessor))
                 .build()
         }
     }

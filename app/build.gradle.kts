@@ -11,8 +11,8 @@ android {
         applicationId = "com.musicplayer.phptv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 203
-        versionName = "2.0.3"
+        versionCode = 204
+        versionName = "2.0.4"
 
         vectorDrawables {
             useSupportLibrary = true

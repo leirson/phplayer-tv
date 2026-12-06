@@ -1,3 +1,5 @@
+@file:OptIn(UnstableApi::class)
+
 package com.musicplayer.phptv.player
 
 import androidx.annotation.OptIn
@@ -20,7 +22,6 @@ import kotlin.math.sqrt
  * Captura o áudio real decodificado (sem precisar de permissão RECORD_AUDIO)
  * e calcula 24 bandas de espectro em tempo real via filtro de Goertzel.
  */
-@OptIn(UnstableApi::class)
 class SpectrumAudioProcessor(
     val bandCount: Int = 24
 ) : BaseAudioProcessor() {

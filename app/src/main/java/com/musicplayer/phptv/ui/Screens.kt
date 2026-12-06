@@ -96,6 +96,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -1002,26 +1003,41 @@ private fun TvNavigationRail(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(
+            }
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { toggleFocused = it.isFocused }
+                    .clickable(onClick = onToggleCollapse),
+                shape = RoundedCornerShape(9.dp),
+                color = if (toggleFocused) TvColors.Cyan else TvColors.SurfaceElevated,
+                border = BorderStroke(
+                    width = if (toggleFocused) 2.dp else 1.dp,
+                    color = if (toggleFocused) Color.White else TvColors.CardBorder
+                )
+            ) {
+                Row(
                     modifier = Modifier
-                        .size(32.dp)
-                        .onFocusChanged { toggleFocused = it.isFocused }
-                        .clickable(onClick = onToggleCollapse),
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (toggleFocused) TvColors.Cyan else TvColors.SurfaceElevated,
-                    border = BorderStroke(
-                        width = if (toggleFocused) 2.dp else 1.dp,
-                        color = if (toggleFocused) Color.White else TvColors.CardBorder
-                    )
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.ChevronLeft,
-                            contentDescription = "Recolher menu",
-                            tint = if (toggleFocused) Color(0xFF040914) else TvColors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronLeft,
+                        contentDescription = "Recolher menu",
+                        tint = if (toggleFocused) Color(0xFF040914) else TvColors.Cyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Recolher menu",
+                        color = if (toggleFocused) Color(0xFF040914) else TvColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -2316,16 +2332,17 @@ private fun SettingsTab(
     uiState: TvAppUiState,
     viewModel: MainViewModel
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(28.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        PageHeader(title = "Configurações", subtitle = "Temas, menu lateral, proteção de tela, conexão API e atualizações")
+        item {
+            PageHeader(title = "Configurações", subtitle = "Temas, menu lateral, proteção de tela, conexão API e atualizações")
+        }
 
         // Card de Temas do Player de TV (muda a cor de toda a interface)
+        item {
         Surface(
             color = TvColors.Surface,
             border = BorderStroke(1.dp, TvColors.CardBorder),
@@ -2354,7 +2371,9 @@ private fun SettingsTab(
                             containerColor = theme.surfaceElevated,
                             cornerRadius = 14.dp,
                             scaleOnFocus = 1.04f,
-                            modifier = Modifier.width(190.dp)
+                            modifier = Modifier
+                                .width(196.dp)
+                                .height(118.dp)
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
@@ -2413,8 +2432,10 @@ private fun SettingsTab(
                 }
             }
         }
+        }
 
         // Card do Menu Lateral Esquerdo
+        item {
         Surface(
             color = TvColors.Surface,
             border = BorderStroke(1.dp, TvColors.CardBorder),
@@ -2446,8 +2467,10 @@ private fun SettingsTab(
                 }
             }
         }
+        }
 
         // Card de Proteção de Tela (tempo + estilos + teste imediato)
+        item {
         Surface(
             color = TvColors.Surface,
             border = BorderStroke(1.dp, TvColors.CardBorder),
@@ -2511,7 +2534,9 @@ private fun SettingsTab(
                             containerColor = if (isSelected) TvColors.Violet.copy(alpha = 0.2f) else TvColors.SurfaceElevated,
                             cornerRadius = 12.dp,
                             scaleOnFocus = 1.03f,
-                            modifier = Modifier.width(210.dp)
+                            modifier = Modifier
+                                .width(214.dp)
+                                .height(102.dp)
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
@@ -2561,7 +2586,9 @@ private fun SettingsTab(
                 }
             }
         }
+        }
 
+        item {
         Surface(
             color = TvColors.Surface,
             border = BorderStroke(1.dp, TvColors.CardBorder),
@@ -2575,7 +2602,7 @@ private fun SettingsTab(
                 Text("SERVIDOR CONECTADO", color = TvColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 Text(uiState.serverUrl, color = TvColors.TextPrimary, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
                 Text(
-                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "2.0.3"}",
+                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "2.0.4"}",
                     color = TvColors.TextSecondary,
                     fontSize = 13.sp
                 )
@@ -2609,8 +2636,10 @@ private fun SettingsTab(
                 }
             }
         }
+        }
 
         // Card de Atualização via GitHub
+        item {
         val upd = uiState.updateInfo
         Surface(
             color = TvColors.Surface,
@@ -2692,7 +2721,9 @@ private fun SettingsTab(
                 }
             }
         }
+        }
 
+        item {
         Surface(
             color = TvColors.Surface,
             border = BorderStroke(1.dp, TvColors.CardBorder),
@@ -2707,6 +2738,7 @@ private fun SettingsTab(
                 Text("• Botão CC: Ativar ou desativar legendas sincronizadas (show inteiro e por capítulo)", color = TvColors.TextSecondary, fontSize = 13.sp)
                 Text("• Versão do Aplicativo Android TV: v${uiState.appVersion}", color = TvColors.TextMuted, fontSize = 12.sp)
             }
+        }
         }
     }
 }
@@ -3091,21 +3123,26 @@ internal fun TvAudioSpectrumBars(
     val baseColor = TvColors.Emerald
     val peakColor = TvColors.TextPrimary
 
-    LaunchedEffect(barCount, isPlaying) {
+    val latestBands by rememberUpdatedState(bands)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+
+    LaunchedEffect(barCount) {
         while (true) {
             withFrameNanos { frameNanos ->
                 val t = frameNanos / 1_000_000_000.0
+                val curBands = latestBands
+                val playing = latestIsPlaying
                 var hasSignal = false
                 for (i in 0 until barCount) {
-                    if (i < bands.size && bands[i] > 0.015f) {
+                    if (i < curBands.size && curBands[i] > 0.015f) {
                         hasSignal = true
                         break
                     }
                 }
                 for (i in 0 until barCount) {
                     val target = when {
-                        !isPlaying -> 0.06f
-                        hasSignal && i < bands.size -> (0.08f + bands[i] * 0.92f).coerceIn(0.08f, 1f)
+                        !playing -> 0.06f
+                        hasSignal && i < curBands.size -> (0.08f + curBands[i] * 0.92f).coerceIn(0.08f, 1f)
                         else -> {
                             val wave = (kotlin.math.sin(t * (3.2 + (i % 5) * 0.65) + i * 0.55) + 1.0) * 0.5
                             val pulse = (kotlin.math.cos(t * 2.1 + i * 0.25) + 1.0) * 0.5

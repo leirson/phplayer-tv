@@ -32,9 +32,9 @@ object TvAppUpdater {
     fun getCurrentVersion(context: Context): String {
         return try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.versionName?.trim()?.ifBlank { "2.0.3" } ?: "2.0.3"
+            info.versionName?.trim()?.ifBlank { "2.0.4" } ?: "2.0.4"
         } catch (_: Exception) {
-            "2.0.3"
+            "2.0.4"
         }
     }
 
@@ -137,7 +137,7 @@ object TvAppUpdater {
                 onProgress(0, if (index == 0) "Conectando ao GitHub..." else "Tentando servidor alternativo (${index + 1})...")
                 val req = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "PHPlayerTV-Updater/2.0.3")
+                    .header("User-Agent", "PHPlayerTV-Updater/2.0.4")
                     .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
                     .build()
 
@@ -270,7 +270,7 @@ object TvAppUpdater {
         return try {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "PHPlayerTV-Updater/2.0.3")
+                .header("User-Agent", "PHPlayerTV-Updater/2.0.4")
                 .header("Cache-Control", "no-cache")
                 .build()
             client.newCall(req).execute().use { resp ->

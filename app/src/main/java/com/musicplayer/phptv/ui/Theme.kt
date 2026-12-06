@@ -3,6 +3,7 @@ package com.musicplayer.phptv.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -189,8 +190,10 @@ fun PhPlayerTvTheme(
     theme: TvAppTheme = TvColors.activeTheme,
     content: @Composable () -> Unit
 ) {
-    if (TvColors.activeTheme != theme) {
-        TvColors.applyTheme(theme)
+    SideEffect {
+        if (TvColors.activeTheme != theme) {
+            TvColors.applyTheme(theme)
+        }
     }
     val colorScheme = darkColorScheme(
         primary = TvColors.Cyan,
