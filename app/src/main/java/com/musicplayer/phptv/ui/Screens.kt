@@ -1,7 +1,10 @@
 package com.musicplayer.phptv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +42,8 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Delete
@@ -88,13 +93,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -121,6 +131,7 @@ import com.musicplayer.phptv.data.VideoItem
 import com.musicplayer.phptv.data.formatFileSizeBytes
 import com.musicplayer.phptv.data.formatTimeSeconds
 import com.musicplayer.phptv.player.AudioPlaybackState
+import kotlinx.coroutines.delay
 import java.text.Normalizer
 
 @Composable
@@ -128,6 +139,39 @@ fun TvMainShell(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val audioState by viewModel.mediaManager.audioState.collectAsState()
     val videoState by viewModel.mediaManager.videoState.collectAsState()
+
+    // Nunca ativa proteção de tela enquanto estiver assistindo Shows ou Clipes
+    LaunchedEffect(videoState.isOpen) {
+        if (videoState.isOpen) {
+            viewModel.dismissScreensaver()
+        } else {
+            viewModel.notifyUserInteraction()
+        }
+    }
+
+    // Temporizador de inatividade da proteção de tela
+    LaunchedEffect(
+        uiState.isConnected,
+        videoState.isOpen,
+        uiState.screensaverTimeoutMinutes,
+        uiState.screensaverActive,
+        uiState.lastUserInteractionMs
+    ) {
+        val timeoutMin = uiState.screensaverTimeoutMinutes
+        if (!uiState.isConnected || videoState.isOpen || timeoutMin <= 0 || uiState.screensaverActive) {
+            return@LaunchedEffect
+        }
+        val timeoutMs = timeoutMin * 60_000L
+        while (true) {
+            val elapsed = System.currentTimeMillis() - uiState.lastUserInteractionMs
+            val remaining = timeoutMs - elapsed
+            if (remaining <= 0L) {
+                viewModel.activateScreensaver(force = false)
+                break
+            }
+            delay(remaining.coerceAtMost(2000L))
+        }
+    }
 
     if (videoState.isOpen) {
         val currentVideo = videoState.currentVideo
@@ -163,13 +207,20 @@ fun TvMainShell(viewModel: MainViewModel) {
         uiState.selectedPlaylistId != null ||
         uiState.selectedPodcastName != null
 
-    BackHandler(enabled = uiState.showNowPlayingOverlay || hasDetailOpen || uiState.activeTab != TvNavTab.HOME) {
+    BackHandler(enabled = uiState.screensaverActive || uiState.showNowPlayingOverlay || hasDetailOpen || uiState.activeTab != TvNavTab.HOME) {
         when {
+            uiState.screensaverActive -> viewModel.dismissScreensaver()
             uiState.showNowPlayingOverlay -> viewModel.setNowPlayingOverlay(false)
             hasDetailOpen -> viewModel.closeDetailView()
             uiState.activeTab != TvNavTab.HOME -> viewModel.selectTab(TvNavTab.HOME)
         }
     }
+
+    var manualSidebarCollapsed by remember { mutableStateOf(uiState.sidebarAlwaysCollapsed) }
+    LaunchedEffect(uiState.sidebarAlwaysCollapsed) {
+        manualSidebarCollapsed = uiState.sidebarAlwaysCollapsed
+    }
+    val effectiveSidebarCollapsed = uiState.sidebarAlwaysCollapsed || manualSidebarCollapsed
 
     Box(
         modifier = Modifier
@@ -179,6 +230,16 @@ fun TvMainShell(viewModel: MainViewModel) {
         Row(modifier = Modifier.fillMaxSize()) {
             TvNavigationRail(
                 uiState = uiState,
+                collapsed = effectiveSidebarCollapsed,
+                lockedCollapsed = uiState.sidebarAlwaysCollapsed,
+                onToggleCollapse = {
+                    if (uiState.sidebarAlwaysCollapsed) {
+                        viewModel.setSidebarAlwaysCollapsed(false)
+                        manualSidebarCollapsed = false
+                    } else {
+                        manualSidebarCollapsed = !manualSidebarCollapsed
+                    }
+                },
                 onSelectTab = { viewModel.selectTab(it) },
                 onSwitchProfile = { viewModel.switchProfile() }
             )
@@ -308,6 +369,15 @@ fun TvMainShell(viewModel: MainViewModel) {
                 onClose = { viewModel.setNowPlayingOverlay(false) }
             )
         }
+
+        if (uiState.screensaverActive && !videoState.isOpen) {
+            TvScreensaverOverlay(
+                style = uiState.screensaverStyle,
+                audioState = audioState,
+                viewModel = viewModel,
+                onDismiss = { viewModel.dismissScreensaver() }
+            )
+        }
     }
 }
 
@@ -347,7 +417,7 @@ private fun TvProfileSelectorScreen(
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF132544), TvColors.Background)
+                    colors = listOf(TvColors.CyanDark.copy(alpha = 0.35f), TvColors.Background)
                 )
             )
             .padding(horizontal = 42.dp, vertical = 32.dp),
@@ -629,7 +699,7 @@ private fun TvLoginSetupScreen(
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF0F2140), TvColors.Background)
+                    colors = listOf(TvColors.CyanDark.copy(alpha = 0.32f), TvColors.Background)
                 )
             ),
         contentAlignment = Alignment.Center
@@ -833,58 +903,137 @@ private fun TvLoginSetupScreen(
 @Composable
 private fun TvNavigationRail(
     uiState: TvAppUiState,
+    collapsed: Boolean,
+    lockedCollapsed: Boolean = false,
+    onToggleCollapse: () -> Unit,
     onSelectTab: (TvNavTab) -> Unit,
     onSwitchProfile: () -> Unit
 ) {
+    val railWidth by animateDpAsState(
+        targetValue = if (collapsed) 72.dp else 216.dp,
+        animationSpec = tween(durationMillis = 220),
+        label = "tvRailWidth"
+    )
+    var toggleFocused by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
-            .width(216.dp)
+            .width(railWidth)
             .fillMaxHeight()
-            .background(Color(0xFF080E1B))
-            .padding(vertical = 16.dp, horizontal = 12.dp)
+            .background(TvColors.RailBackground)
+            .padding(vertical = 14.dp, horizontal = if (collapsed) 10.dp else 12.dp),
+        horizontalAlignment = if (collapsed) Alignment.CenterHorizontally else Alignment.Start
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Brush.linearGradient(listOf(TvColors.Cyan, TvColors.Violet))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Tv,
-                    contentDescription = null,
-                    tint = Color(0xFF040914),
-                    modifier = Modifier.size(20.dp)
-                )
+        if (collapsed) {
+            if (!lockedCollapsed) {
+                Surface(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .onFocusChanged { toggleFocused = it.isFocused }
+                        .clickable(onClick = onToggleCollapse),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (toggleFocused) TvColors.Cyan else TvColors.SurfaceElevated,
+                    border = BorderStroke(
+                        width = if (toggleFocused) 2.dp else 1.dp,
+                        color = if (toggleFocused) Color.White else TvColors.Cyan.copy(alpha = 0.45f)
+                    )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Expandir menu",
+                            tint = if (toggleFocused) Color(0xFF040914) else TvColors.Cyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Brush.linearGradient(listOf(TvColors.Cyan, TvColors.Violet))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tv,
+                        contentDescription = "PHPlayer TV",
+                        tint = Color(0xFF040914),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
-            Column {
-                Text(
-                    text = "PHPlayer TV",
-                    color = TvColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Black
-                )
-                Text(
-                    text = uiState.user?.username ?: "visitante",
-                    color = TvColors.Cyan,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Brush.linearGradient(listOf(TvColors.Cyan, TvColors.Violet))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tv,
+                        contentDescription = null,
+                        tint = Color(0xFF040914),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PHPlayer TV",
+                        color = TvColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = uiState.user?.username ?: "visitante",
+                        color = TvColors.Cyan,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .onFocusChanged { toggleFocused = it.isFocused }
+                        .clickable(onClick = onToggleCollapse),
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (toggleFocused) TvColors.Cyan else TvColors.SurfaceElevated,
+                    border = BorderStroke(
+                        width = if (toggleFocused) 2.dp else 1.dp,
+                        color = if (toggleFocused) Color.White else TvColors.CardBorder
+                    )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronLeft,
+                            contentDescription = "Recolher menu",
+                            tint = if (toggleFocused) Color(0xFF040914) else TvColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = TvColors.CardBorder)
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             items(TvNavTab.entries) { tab ->
@@ -901,6 +1050,7 @@ private fun TvNavigationRail(
                 TvNavRailItem(
                     tab = tab,
                     selected = uiState.activeTab == tab,
+                    collapsed = collapsed,
                     badge = badge,
                     onClick = { onSelectTab(tab) }
                 )
@@ -922,7 +1072,7 @@ private fun TvNavigationRail(
                     .onFocusChanged { profileFocused = it.isFocused }
                     .clickable(onClick = onSwitchProfile),
                 shape = RoundedCornerShape(10.dp),
-                color = if (profileFocused) TvColors.SurfaceElevated else Color(0xFF0E172A),
+                color = if (profileFocused) TvColors.SurfaceElevated else TvColors.Surface,
                 border = BorderStroke(
                     width = if (profileFocused) 2.dp else 1.dp,
                     color = if (profileFocused) TvColors.Cyan else TvColors.CardBorder
@@ -930,8 +1080,8 @@ private fun TvNavigationRail(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    horizontalArrangement = if (collapsed) Arrangement.Center else Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.padding(horizontal = if (collapsed) 6.dp else 10.dp, vertical = 8.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -947,21 +1097,23 @@ private fun TvNavigationRail(
                             fontWeight = FontWeight.Black
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = uiState.user?.username ?: "visitante",
-                            color = TvColors.TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Trocar perfil",
-                            color = TvColors.Cyan,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    if (!collapsed) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = uiState.user?.username ?: "visitante",
+                                color = TvColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Trocar perfil",
+                                color = TvColors.Cyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
@@ -973,6 +1125,7 @@ private fun TvNavigationRail(
 private fun TvNavRailItem(
     tab: TvNavTab,
     selected: Boolean,
+    collapsed: Boolean,
     badge: String?,
     onClick: () -> Unit
 ) {
@@ -1020,32 +1173,37 @@ private fun TvNavRailItem(
         border = if (focused) BorderStroke(2.dp, Color.White) else if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (collapsed) 0.dp else 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (collapsed) Arrangement.Center else Arrangement.Start
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = tab.title,
                 tint = fg,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(if (collapsed) 20.dp else 18.dp)
             )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = tab.title,
-                color = fg,
-                fontSize = 13.sp,
-                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (badge != null) {
+            if (!collapsed) {
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    text = badge,
-                    color = if (focused) Color(0xFF040914) else TvColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    text = tab.title,
+                    color = fg,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                if (badge != null) {
+                    Text(
+                        text = badge,
+                        color = if (focused) Color(0xFF040914) else TvColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -1152,7 +1310,11 @@ private fun HomeTab(
                         .fillMaxWidth()
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color(0xFF0E2547), Color(0xFF1A1438), TvColors.Surface)
+                                listOf(
+                                    TvColors.CyanDark.copy(alpha = 0.42f),
+                                    TvColors.Violet.copy(alpha = 0.28f),
+                                    TvColors.Surface
+                                )
                             )
                         )
                         .padding(24.dp)
@@ -2161,7 +2323,244 @@ private fun SettingsTab(
             .padding(28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        PageHeader(title = "Configurações", subtitle = "Conexão API, conta ativa e atualizações do aplicativo Android TV")
+        PageHeader(title = "Configurações", subtitle = "Temas, menu lateral, proteção de tela, conexão API e atualizações")
+
+        // Card de Temas do Player de TV (muda a cor de toda a interface)
+        Surface(
+            color = TvColors.Surface,
+            border = BorderStroke(1.dp, TvColors.CardBorder),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("TEMAS DO PLAYER DE TV", color = TvColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text(
+                    text = "Tema ativo: ${uiState.appTheme.label} — ${uiState.appTheme.description}",
+                    color = TvColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    items(TvAppTheme.entries) { theme ->
+                        val isSelected = uiState.appTheme == theme
+                        TvFocusableCard(
+                            onClick = { viewModel.setAppTheme(theme) },
+                            focusColor = theme.primaryAccent,
+                            containerColor = theme.surfaceElevated,
+                            cornerRadius = 14.dp,
+                            scaleOnFocus = 1.04f,
+                            modifier = Modifier.width(190.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(theme.primaryAccent)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(theme.secondaryAccent)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(theme.tertiaryAccent)
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Tema ativo",
+                                            tint = theme.primaryAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = theme.label,
+                                    color = theme.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = theme.description,
+                                    color = theme.textSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card do Menu Lateral Esquerdo
+        Surface(
+            color = TvColors.Surface,
+            border = BorderStroke(1.dp, TvColors.CardBorder),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("MENU LATERAL ESQUERDO", color = TvColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text(
+                    text = if (uiState.sidebarAlwaysCollapsed) {
+                        "Modo compacto ativo: o menu à esquerda fica sempre recolhido exibindo somente os ícones."
+                    } else {
+                        "Menu expansível: você pode recolher ou expandir manualmente pelo botão no topo do menu esquerdo."
+                    },
+                    color = TvColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvActionButton(
+                        label = if (uiState.sidebarAlwaysCollapsed) "Sempre recolhido (Ícones): ATIVADO" else "Sempre recolhido (Ícones): DESATIVADO",
+                        icon = if (uiState.sidebarAlwaysCollapsed) Icons.Default.ChevronRight else Icons.Default.ChevronLeft,
+                        accent = TvColors.Cyan,
+                        active = uiState.sidebarAlwaysCollapsed,
+                        onClick = { viewModel.setSidebarAlwaysCollapsed(!uiState.sidebarAlwaysCollapsed) }
+                    )
+                }
+            }
+        }
+
+        // Card de Proteção de Tela (tempo + estilos + teste imediato)
+        Surface(
+            color = TvColors.Surface,
+            border = BorderStroke(1.dp, TvColors.CardBorder),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("PROTEÇÃO DE TELA (ANTI BURN-IN)", color = TvColors.Violet, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text(
+                    text = "Ativa automaticamente após o tempo sem uso exibindo o nome do artista e da música. Nunca aparece enquanto estiver executando Shows ou Clipes.",
+                    color = TvColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+
+                Text(
+                    text = "TEMPO DE INATIVIDADE",
+                    color = TvColors.TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black
+                )
+                val timeoutOptions = listOf(
+                    0 to "Desativada",
+                    1 to "1 min",
+                    2 to "2 min",
+                    5 to "5 min",
+                    10 to "10 min",
+                    15 to "15 min"
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(timeoutOptions) { (minutes, label) ->
+                        val active = uiState.screensaverTimeoutMinutes == minutes
+                        TvActionButton(
+                            label = label,
+                            icon = if (active) Icons.Default.Check else Icons.Default.Visibility,
+                            accent = if (minutes == 0) TvColors.Rose else TvColors.Cyan,
+                            active = active,
+                            compact = true,
+                            onClick = { viewModel.setScreensaverTimeout(minutes) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "ESTILO DA PROTEÇÃO DE TELA",
+                    color = TvColors.TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(TvScreensaverStyle.entries) { style ->
+                        val isSelected = uiState.screensaverStyle == style
+                        TvFocusableCard(
+                            onClick = { viewModel.setScreensaverStyle(style) },
+                            focusColor = TvColors.Violet,
+                            containerColor = if (isSelected) TvColors.Violet.copy(alpha = 0.2f) else TvColors.SurfaceElevated,
+                            cornerRadius = 12.dp,
+                            scaleOnFocus = 1.03f,
+                            modifier = Modifier.width(210.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = style.label,
+                                        color = if (isSelected) TvColors.Cyan else TvColors.TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Selecionado",
+                                            tint = TvColors.Cyan,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = style.description,
+                                    color = TvColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvActionButton(
+                        label = "Testar Proteção de Tela Agora",
+                        icon = Icons.Default.Tv,
+                        accent = TvColors.Violet,
+                        onClick = { viewModel.activateScreensaver(force = true) }
+                    )
+                }
+            }
+        }
 
         Surface(
             color = TvColors.Surface,
@@ -2176,7 +2575,7 @@ private fun SettingsTab(
                 Text("SERVIDOR CONECTADO", color = TvColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 Text(uiState.serverUrl, color = TvColors.TextPrimary, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
                 Text(
-                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "2.0.2"}",
+                    text = "Usuário: ${uiState.user?.username ?: "visitante"} (${uiState.user?.role ?: "ouvinte"}) • API v${uiState.pingResult?.version ?: "2.0.3"}",
                     color = TvColors.TextSecondary,
                     fontSize = 13.sp
                 )
@@ -2329,7 +2728,7 @@ private fun TvMiniPlayerBar(
     } else 0f
 
     Surface(
-        color = Color(0xFF0A1224),
+        color = TvColors.RailBackground,
         border = BorderStroke(1.dp, TvColors.CardBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -2416,6 +2815,7 @@ private fun TvNowPlayingOverlay(
     val track = audioState.currentTrack
     val radio = audioState.activeRadio
     val isFav = track != null && uiState.favoriteIds.contains(track.id)
+    val spectrumBands by viewModel.mediaManager.spectrumBands.collectAsState()
     val progress = if (audioState.durationSec > 0.0 && radio == null) {
         (audioState.positionSec / audioState.durationSec).toFloat().coerceIn(0f, 1f)
     } else 0f
@@ -2424,7 +2824,7 @@ private fun TvNowPlayingOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF0A1730), Color(0xFF050811)))
+                Brush.verticalGradient(listOf(TvColors.SurfaceElevated, TvColors.Background))
             )
             .padding(28.dp)
     ) {
@@ -2454,23 +2854,23 @@ private fun TvNowPlayingOverlay(
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Esquerda: Capa + Controles
+                // Esquerda: Capa + Espectro de Áudio + Controles
                 Column(
                     modifier = Modifier.weight(1.1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     TvCoverImage(
                         url = track?.coverUrl.orEmpty(),
                         contentDescription = track?.title ?: radio?.name.orEmpty(),
                         fallbackIcon = if (radio != null) Icons.Default.Radio else Icons.Default.MusicNote,
                         accent = TvColors.Cyan,
-                        modifier = Modifier.size(230.dp)
+                        modifier = Modifier.size(196.dp)
                     )
                     Text(
                         text = radio?.name ?: track?.title.orEmpty(),
                         color = TvColors.TextPrimary,
-                        fontSize = 24.sp,
+                        fontSize = 23.sp,
                         fontWeight = FontWeight.Black,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -2480,8 +2880,17 @@ private fun TvNowPlayingOverlay(
                         text = audioState.error ?: if (audioState.isBuffering) "Carregando transmissão..." else if (radio != null) "Transmissão online" else "${track?.artist.orEmpty()} • ${track?.album.orEmpty()}",
                         color = if (audioState.error != null) Color(0xFFFDA4AF) else TvColors.TextSecondary,
                         fontSize = 14.sp,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+
+                    // Efeito visualizador de espectro em barras reagindo em tempo real à música
+                    TvAudioSpectrumBars(
+                        bands = spectrumBands,
+                        isPlaying = audioState.isPlaying && !audioState.isBuffering,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
                     )
 
                     if (radio == null) {
@@ -2662,6 +3071,120 @@ private fun TvNowPlayingOverlay(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TvAudioSpectrumBars(
+    bands: FloatArray,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val barCount = bands.size.coerceAtLeast(16)
+    val displayLevels = remember(barCount) { FloatArray(barCount) { 0.08f } }
+    val peakLevels = remember(barCount) { FloatArray(barCount) { 0.08f } }
+    var frameTick by remember { mutableLongStateOf(0L) }
+    val topColor = TvColors.Violet
+    val midColor = TvColors.Cyan
+    val baseColor = TvColors.Emerald
+    val peakColor = TvColors.TextPrimary
+
+    LaunchedEffect(barCount, isPlaying) {
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val t = frameNanos / 1_000_000_000.0
+                var hasSignal = false
+                for (i in 0 until barCount) {
+                    if (i < bands.size && bands[i] > 0.015f) {
+                        hasSignal = true
+                        break
+                    }
+                }
+                for (i in 0 until barCount) {
+                    val target = when {
+                        !isPlaying -> 0.06f
+                        hasSignal && i < bands.size -> (0.08f + bands[i] * 0.92f).coerceIn(0.08f, 1f)
+                        else -> {
+                            val wave = (kotlin.math.sin(t * (3.2 + (i % 5) * 0.65) + i * 0.55) + 1.0) * 0.5
+                            val pulse = (kotlin.math.cos(t * 2.1 + i * 0.25) + 1.0) * 0.5
+                            (0.10f + (wave * 0.45 + pulse * 0.25).toFloat()).coerceIn(0.08f, 0.85f)
+                        }
+                    }
+                    val cur = displayLevels[i]
+                    val next = if (target > cur) {
+                        cur + (target - cur) * 0.42f
+                    } else {
+                        cur + (target - cur) * 0.16f
+                    }
+                    displayLevels[i] = next.coerceIn(0.06f, 1f)
+
+                    if (displayLevels[i] >= peakLevels[i]) {
+                        peakLevels[i] = displayLevels[i]
+                    } else {
+                        peakLevels[i] = (peakLevels[i] - 0.012f).coerceAtLeast(displayLevels[i])
+                    }
+                }
+                frameTick = frameNanos
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = TvColors.Background.copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, TvColors.Cyan.copy(alpha = 0.26f)),
+        modifier = modifier
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            val _tick = frameTick
+            if (_tick < 0L) return@Canvas
+
+            val totalW = size.width
+            val totalH = size.height
+            val gap = 5.dp.toPx()
+            val barW = ((totalW - gap * (barCount - 1)) / barCount).coerceAtLeast(3f)
+            val corner = CornerRadius(barW * 0.45f, barW * 0.45f)
+
+            val barBrush = Brush.verticalGradient(
+                0.0f to topColor,
+                0.45f to midColor,
+                1.0f to baseColor
+            )
+
+            for (i in 0 until barCount) {
+                val lvl = displayLevels[i]
+                val peak = peakLevels[i]
+                val barH = (totalH * lvl).coerceAtLeast(4f)
+                val x = i * (barW + gap)
+                val y = totalH - barH
+
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.05f),
+                    topLeft = Offset(x, 0f),
+                    size = Size(barW, totalH),
+                    cornerRadius = corner
+                )
+
+                drawRoundRect(
+                    brush = barBrush,
+                    topLeft = Offset(x, y),
+                    size = Size(barW, barH),
+                    cornerRadius = corner
+                )
+
+                val peakY = (totalH - (totalH * peak).coerceAtLeast(4f) - 4.dp.toPx()).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = peakColor.copy(alpha = if (isPlaying) 0.92f else 0.35f),
+                    topLeft = Offset(x, peakY),
+                    size = Size(barW, 2.5.dp.toPx()),
+                    cornerRadius = CornerRadius(2f, 2f)
+                )
             }
         }
     }

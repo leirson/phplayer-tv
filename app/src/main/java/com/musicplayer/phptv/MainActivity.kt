@@ -1,6 +1,7 @@
 package com.musicplayer.phptv
 
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,20 +32,45 @@ class MainActivity : ComponentActivity() {
         )[MainViewModel::class.java]
 
         setContent {
+            val uiState by viewModel.uiState.collectAsState()
             val videoState by mediaManager.videoState.collectAsState()
             val audioState by mediaManager.audioState.collectAsState()
 
-            LaunchedEffect(videoState.isOpen, audioState.isPlaying) {
-                if (videoState.isOpen || audioState.isPlaying) {
+            LaunchedEffect(videoState.isOpen, audioState.isPlaying, uiState.screensaverActive) {
+                if (videoState.isOpen || audioState.isPlaying || uiState.screensaverActive) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
 
-            PhPlayerTvTheme {
+            PhPlayerTvTheme(theme = uiState.appTheme) {
                 TvMainShell(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::viewModel.isInitialized && event.action == KeyEvent.ACTION_DOWN) {
+            val code = event.keyCode
+            val isVolumeKey = code == KeyEvent.KEYCODE_VOLUME_UP ||
+                code == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                code == KeyEvent.KEYCODE_VOLUME_MUTE
+            if (!isVolumeKey) {
+                if (viewModel.uiState.value.screensaverActive) {
+                    viewModel.dismissScreensaver()
+                    return true
+                }
+                viewModel.notifyUserInteraction()
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::viewModel.isInitialized) {
+            viewModel.notifyUserInteraction()
         }
     }
 

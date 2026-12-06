@@ -1,14 +1,19 @@
 package com.musicplayer.phptv.player
 
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.musicplayer.phptv.data.PhPlayerApi
 import com.musicplayer.phptv.data.RadioStation
@@ -110,7 +115,26 @@ class TvMediaManager(
         .setReadTimeoutMs(30_000)
         .setUserAgent("PHPlayerTV/1.9 (Linux; Android TV) ExoPlayer")
 
-    val audioPlayer: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+    private val spectrumAudioProcessor = SpectrumAudioProcessor(bandCount = 24)
+    val spectrumBands: StateFlow<FloatArray> = spectrumAudioProcessor.bands
+
+    @OptIn(UnstableApi::class)
+    private val audioRenderersFactory = object : DefaultRenderersFactory(context.applicationContext) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioTrackPlaybackParams: Boolean
+        ): AudioSink {
+            return DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(spectrumAudioProcessor))
+                .build()
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    val audioPlayer: ExoPlayer = ExoPlayer.Builder(context.applicationContext, audioRenderersFactory)
         .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
         .setAudioAttributes(audioAttrs, true)
         .setHandleAudioBecomingNoisy(true)
@@ -151,6 +175,9 @@ class TvMediaManager(
         audioPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _audioState.update { it.copy(isPlaying = isPlaying) }
+                if (!isPlaying) {
+                    spectrumAudioProcessor.resetLevels()
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {

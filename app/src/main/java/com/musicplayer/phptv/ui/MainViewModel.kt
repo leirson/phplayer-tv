@@ -42,6 +42,22 @@ enum class TvNavTab(val title: String) {
     SETTINGS("Config.")
 }
 
+enum class TvScreensaverStyle(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    SPECTRUM("spectrum", "Espectro Neon", "Barras de áudio ao vivo + capa + artista e música"),
+    CLOCK_AMBIENT("clock_ambient", "Relógio & Capa OLED", "Relógio digital + capa flutuante + artista e música"),
+    VINYL_DISC("vinyl_disc", "Disco de Vinil", "Vinil girando + capa central + artista e música"),
+    MINIMAL_DRIFT("minimal_drift", "OLED Minimalista", "Preto puro com artista, música e relógio flutuando");
+
+    companion object {
+        fun fromId(id: String?): TvScreensaverStyle =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: SPECTRUM
+    }
+}
+
 data class TvAppUiState(
     val serverUrl: String = PhPlayerApi.DEFAULT_SERVER_URL,
     val user: UserSession? = null,
@@ -68,6 +84,13 @@ data class TvAppUiState(
     val currentLyrics: String = "",
     val lyricsLoading: Boolean = false,
 
+    val appTheme: TvAppTheme = TvAppTheme.OCEAN_CYAN,
+    val sidebarAlwaysCollapsed: Boolean = false,
+    val screensaverTimeoutMinutes: Int = 5, // 0 = desativada
+    val screensaverStyle: TvScreensaverStyle = TvScreensaverStyle.SPECTRUM,
+    val screensaverActive: Boolean = false,
+    val lastUserInteractionMs: Long = System.currentTimeMillis(),
+
     val tracks: List<Track> = emptyList(),
     val artists: List<ArtistGroup> = emptyList(),
     val albums: List<AlbumGroup> = emptyList(),
@@ -79,7 +102,7 @@ data class TvAppUiState(
     val clips: List<VideoItem> = emptyList(),
     val watchedVideoKeys: Set<String> = emptySet(),
 
-    val appVersion: String = "2.0.2",
+    val appVersion: String = "2.0.3",
     val updateInfo: AppUpdateInfo? = null,
     val isCheckingUpdate: Boolean = false,
     val isDownloadingUpdate: Boolean = false,
@@ -100,15 +123,28 @@ class MainViewModel(
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("phplayer_tv_prefs", Context.MODE_PRIVATE)
 
+    private val initialTheme = TvAppTheme.fromId(prefs.getString("tv_app_theme", TvAppTheme.OCEAN_CYAN.id))
+    private val initialSidebarAlwaysCollapsed = prefs.getBoolean("tv_sidebar_always_collapsed", false)
+    private val initialScreensaverMinutes = prefs.getInt("tv_screensaver_minutes", 5)
+    private val initialScreensaverStyle = TvScreensaverStyle.fromId(
+        prefs.getString("tv_screensaver_style", TvScreensaverStyle.SPECTRUM.id)
+    )
+
     private val _uiState = MutableStateFlow(
         TvAppUiState(
             serverUrl = prefs.getString("server_url", PhPlayerApi.DEFAULT_SERVER_URL) ?: PhPlayerApi.DEFAULT_SERVER_URL,
-            appVersion = TvAppUpdater.getCurrentVersion(appContext)
+            appVersion = TvAppUpdater.getCurrentVersion(appContext),
+            appTheme = initialTheme,
+            sidebarAlwaysCollapsed = initialSidebarAlwaysCollapsed,
+            screensaverTimeoutMinutes = initialScreensaverMinutes,
+            screensaverStyle = initialScreensaverStyle,
+            lastUserInteractionMs = System.currentTimeMillis()
         )
     )
     val uiState: StateFlow<TvAppUiState> = _uiState.asStateFlow()
 
     init {
+        TvColors.applyTheme(initialTheme)
         val savedUrl = prefs.getString("server_url", PhPlayerApi.DEFAULT_SERVER_URL) ?: PhPlayerApi.DEFAULT_SERVER_URL
         api.updateServerUrl(savedUrl)
         val profiles = loadSavedProfiles(savedUrl)
@@ -128,6 +164,58 @@ class MainViewModel(
             markVideoWatched(video)
         }
         checkForAppUpdate(manual = false)
+    }
+
+    fun setAppTheme(theme: TvAppTheme) {
+        TvColors.applyTheme(theme)
+        prefs.edit().putString("tv_app_theme", theme.id).apply()
+        _uiState.update { it.copy(appTheme = theme) }
+    }
+
+    fun setSidebarAlwaysCollapsed(alwaysCollapsed: Boolean) {
+        prefs.edit().putBoolean("tv_sidebar_always_collapsed", alwaysCollapsed).apply()
+        _uiState.update { it.copy(sidebarAlwaysCollapsed = alwaysCollapsed) }
+    }
+
+    fun setScreensaverTimeout(minutes: Int) {
+        val safe = minutes.coerceIn(0, 60)
+        prefs.edit().putInt("tv_screensaver_minutes", safe).apply()
+        _uiState.update {
+            it.copy(
+                screensaverTimeoutMinutes = safe,
+                screensaverActive = if (safe <= 0) false else it.screensaverActive,
+                lastUserInteractionMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    fun setScreensaverStyle(style: TvScreensaverStyle) {
+        prefs.edit().putString("tv_screensaver_style", style.id).apply()
+        _uiState.update { it.copy(screensaverStyle = style) }
+    }
+
+    fun notifyUserInteraction() {
+        _uiState.update {
+            if (it.screensaverActive) {
+                it.copy(screensaverActive = false, lastUserInteractionMs = System.currentTimeMillis())
+            } else {
+                it.copy(lastUserInteractionMs = System.currentTimeMillis())
+            }
+        }
+    }
+
+    fun activateScreensaver(force: Boolean = false) {
+        if (!force && mediaManager.videoState.value.isOpen) return
+        _uiState.update { it.copy(screensaverActive = true) }
+    }
+
+    fun dismissScreensaver() {
+        _uiState.update {
+            it.copy(
+                screensaverActive = false,
+                lastUserInteractionMs = System.currentTimeMillis()
+            )
+        }
     }
 
     private fun watchedPrefsKey(serverUrl: String, username: String): String {

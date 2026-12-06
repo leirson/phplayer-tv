@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -365,7 +364,7 @@ fun TvVideoPlayerScreen(
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .background(
-                            Brush.verticalGradient(listOf(Color(0xE6050811), Color.Transparent))
+                            Brush.verticalGradient(listOf(TvColors.Background.copy(alpha = 0.92f), Color.Transparent))
                         )
                         .padding(horizontal = 32.dp, vertical = 22.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -422,17 +421,6 @@ fun TvVideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TvActionButton(
-                            label = "MTV",
-                            icon = Icons.Default.Info,
-                            accent = Color(0xFFFFE600),
-                            active = mtvCardVisible,
-                            compact = true,
-                            onClick = {
-                                mediaManager.triggerCurrentMtvBanner()
-                                controlsVisible = false
-                            }
-                        )
-                        TvActionButton(
                             label = if (isWatched) "Visto" else "Marcar visto",
                             icon = Icons.Default.CheckCircle,
                             accent = TvColors.Emerald,
@@ -459,7 +447,7 @@ fun TvVideoPlayerScreen(
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0050811)))
+                            Brush.verticalGradient(listOf(Color.Transparent, TvColors.Background.copy(alpha = 0.95f)))
                         )
                         .padding(
                             start = 32.dp,
@@ -658,7 +646,7 @@ fun TvVideoPlayerScreen(
                 .width(370.dp)
         ) {
             Surface(
-                color = Color(0xF5080E1C),
+                color = TvColors.RailBackground.copy(alpha = 0.96f),
                 border = BorderStroke(1.dp, TvColors.CardBorder),
                 modifier = Modifier.fillMaxSize()
             ) {
