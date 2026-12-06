@@ -32,9 +32,9 @@ object TvAppUpdater {
     fun getCurrentVersion(context: Context): String {
         return try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.versionName?.trim()?.ifBlank { "2.0.4" } ?: "2.0.4"
+            info.versionName?.trim()?.ifBlank { "2.0.5" } ?: "2.0.5"
         } catch (_: Exception) {
-            "2.0.4"
+            "2.0.5"
         }
     }
 
@@ -136,8 +136,9 @@ object TvAppUpdater {
             try {
                 onProgress(0, if (index == 0) "Conectando ao GitHub..." else "Tentando servidor alternativo (${index + 1})...")
                 val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "PHPlayerTV-Updater/2.0.4")
+                    .url(if (url.contains("?")) "$url&t=${System.currentTimeMillis()}" else "$url?t=${System.currentTimeMillis()}")
+                    .header("User-Agent", "PHPlayerTV-Updater/2.0.5")
+                    .header("Cache-Control", "no-cache")
                     .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
                     .build()
 
@@ -247,9 +248,10 @@ object TvAppUpdater {
     }
 
     private fun isAllowedDownloadUrl(url: String): Boolean {
-        return url.startsWith("https://raw.githubusercontent.com/leirson/phplayer/") ||
-            url.startsWith("https://github.com/leirson/phplayer/") ||
-            url.endsWith("/$APK_FILENAME")
+        val clean = url.substringBefore("?")
+        return clean.startsWith("https://raw.githubusercontent.com/leirson/phplayer/") ||
+            clean.startsWith("https://github.com/leirson/phplayer/") ||
+            clean.endsWith("/$APK_FILENAME")
     }
 
     private fun isValidApkFile(file: File): Boolean {
@@ -270,7 +272,7 @@ object TvAppUpdater {
         return try {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "PHPlayerTV-Updater/2.0.4")
+                .header("User-Agent", "PHPlayerTV-Updater/2.0.5")
                 .header("Cache-Control", "no-cache")
                 .build()
             client.newCall(req).execute().use { resp ->
